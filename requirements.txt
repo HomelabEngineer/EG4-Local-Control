@@ -1,0 +1,6 @@
+# pylxpweb 0.10.x is required for TLS-PSK on encrypted (E-WiFi ENC, V3.x) dongles
+pylxpweb==0.10.0b16
+fastapi==0.168.0
+uvicorn[standard]==0.54.0
+aiomqtt==2.5.1
+cryptography>=44

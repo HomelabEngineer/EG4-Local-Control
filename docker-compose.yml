@@ -1,0 +1,22 @@
+services:
+  eg4-local:
+    build: .
+    image: eg4-local:latest
+    container_name: eg4-local
+    restart: unless-stopped
+    # host networking makes the LAN scan and dongle/Modbus access simplest;
+    # bridge mode with "ports: - 8080:8080" also works for normal use.
+    network_mode: host
+    environment:
+      # - LICENSE_SERVER=https://license.example.com   # automatic supporter-key renewal
+      - TZ=America/New_York
+      # GitHub OAuth App Client ID (Device Flow enabled) for "Sign in with GitHub":
+      - GITHUB_CLIENT_ID=
+
+      # - WEB_PASSWORD=change-me      # optional login for the web UI
+      # - SIMULATOR=1                 # demo devices, no hardware needed
+    volumes:
+      - ./data:/data
+    # USB-RS485 adapter (only if you use the "serial" connection type):
+    # devices:
+    #   - /dev/ttyUSB0:/dev/ttyUSB0
