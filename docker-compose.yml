@@ -1,7 +1,7 @@
 services:
   eg4-local:
-    build: .
-    image: eg4-local:latest
+    image: ghcr.io/homelabengineer/eg4-local-control:latest
+    # build: .        # uncomment to build from source instead
     container_name: eg4-local
     restart: unless-stopped
     # host networking makes the LAN scan and dongle/Modbus access simplest;

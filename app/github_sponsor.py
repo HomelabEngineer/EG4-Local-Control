@@ -82,7 +82,7 @@ async def sponsorship(token: str) -> dict:
     """The signed-in user's login and sponsorship of SPONSORABLE."""
     q = """query { viewer { login sponsorshipsAsSponsor(first: 100) { nodes {
              isActive isOneTimePayment tier { monthlyPriceInDollars isOneTime }
-             sponsorable { ... on User { login } ... on Organization { login } } } } } }"""
+             sponsorable { ... on User { login } } } } } }"""
     async with aiohttp.ClientSession() as s, s.post(
         "https://api.github.com/graphql", json={"query": q},
         headers={"Authorization": f"Bearer {token}", "User-Agent": "eg4-local-control"},
