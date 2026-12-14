@@ -323,21 +323,47 @@ Add one entry per physical device: each FlexBOSS, plus the GridBOSS. Leave **Kin
 
 ## Install
 
+### Recommended: prebuilt image
+
+A prebuilt image is published on GitHub Container Registry:
+
 ```bash
-docker compose up -d --build
+docker pull ghcr.io/homelabengineer/eg4-local-control:latest
+```
+
+**Docker Compose** (the included `docker-compose.yml` already uses this image):
+
+```bash
+docker compose pull
+docker compose up -d
 # open http://<server>:8080  →  Setup → Add device  (or tick "Simulator" to explore first)
 ```
 
-To build and run with plain Docker instead:
+**Plain Docker:**
 
 ```bash
-docker build -t eg4-local .
 docker run -d --name eg4-local --restart unless-stopped --network host \
-  -e TZ=America/New_York -v /mnt/user/appdata/eg4-local:/data eg4-local
+  -e TZ=America/New_York \
+  -v /mnt/user/appdata/eg4-local:/data \
+  ghcr.io/homelabengineer/eg4-local-control:latest
 ```
 
-On Unraid, `unraid-template.xml` can be used as a user template. Build the image first, or
-push it to your own registry.
+**Unraid:** add `unraid-template.xml` as a user template. It points at the prebuilt image.
+
+**Updating:** run `docker compose pull && docker compose up -d` (or pull the image again and
+recreate the container). Your settings and history in `/data` are kept.
+
+### Building it yourself
+
+Build from source only if you're changing the code:
+
+```bash
+docker compose up -d --build
+# or
+docker build -t eg4-local-control .
+```
+
+When building, uncomment `build: .` in `docker-compose.yml`.
 
 Configuration, history (SQLite) and boost state are kept in `/data`. The EG4 cloud password
 and the web password are stored in `/data/config.json` with mode 600.
@@ -362,6 +388,10 @@ and the web password are stored in `/data/config.json` with mode 600.
 * **Scaling is confirmed only where it was verified.** Settings marked **raw** are written
   exactly as you type them, with a hint about the likely unit. Confirmed values (kW, V, %, A)
   are converted for you.
+* **Untested against real FlexBOSS/GridBOSS hardware by me.** It was built and tested
+  against the bundled Modbus simulator, with the register maps from
+  [pylxpweb](https://github.com/joyfulhouse/pylxpweb) (live-verified on FlexBOSS21, 18kPV
+  and GridBOSS). Take a **Backup settings** snapshot before experimenting.
 
 ## Credits
 
