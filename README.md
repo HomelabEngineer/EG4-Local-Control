@@ -388,10 +388,6 @@ and the web password are stored in `/data/config.json` with mode 600.
 * **Scaling is confirmed only where it was verified.** Settings marked **raw** are written
   exactly as you type them, with a hint about the likely unit. Confirmed values (kW, V, %, A)
   are converted for you.
-* **Untested against real FlexBOSS/GridBOSS hardware by me.** It was built and tested
-  against the bundled Modbus simulator, with the register maps from
-  [pylxpweb](https://github.com/joyfulhouse/pylxpweb) (live-verified on FlexBOSS21, 18kPV
-  and GridBOSS). Take a **Backup settings** snapshot before experimenting.
 
 ## Credits
 
