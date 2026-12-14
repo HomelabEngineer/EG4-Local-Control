@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" id="vp">
+  <script>
+    // Per-device layout override (kiosks / tablets): ?view=mobile | desktop | auto, optional &vw=600
+    // The choice is remembered on this device. Forcing a narrow viewport makes the phone layout apply.
+    (function () {
+      try {
+        const q = new URLSearchParams(location.search);
+        if (q.has("view")) {
+          const v = q.get("view");
+          if (v === "auto") { localStorage.removeItem("eg4l.view"); localStorage.removeItem("eg4l.vw"); }
+          else localStorage.setItem("eg4l.view", v);
+          if (q.has("vw")) localStorage.setItem("eg4l.vw", q.get("vw"));
+        }
+        const view = localStorage.getItem("eg4l.view");
+        const vw = parseInt(localStorage.getItem("eg4l.vw") || "", 10);
+        const width = view === "mobile" ? (vw >= 320 && vw <= 760 ? vw : 600) : view === "desktop" ? (vw > 760 ? vw : 1280) : 0;
+        if (width) document.getElementById("vp").setAttribute("content", "width=" + width + ", viewport-fit=cover");
+      } catch (e) { /* storage blocked: keep auto */ }
+    })();
+  </script>
+  <title>EG4 Local Control</title>
+  <meta name="theme-color" content="#0d1117">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="EG4 Local">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <style>/* never show the phone menu on wide screens, even with a stale stylesheet */
+    @media (min-width: 761px) { #bnav, #sheet { display: none !important; } }
+    @media (max-width: 760px) { header #nav { display: none !important; } }</style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="bolt">⚡</span> <span class="brand-text">EG4 Local Control</span></div>
+    <nav id="nav">
+      <a href="#/overview">Overview</a>
+      <a href="#/controls">Controls</a>
+      <a href="#/devices">Devices</a>
+      <a href="#/gridboss">GridBOSS</a>
+      <a href="#/automations">Automations</a>
+      <a href="#/storm">Storm</a>
+      <a href="#/integrations">MQTT/evcc</a>
+      <a href="#/charts">Charts</a>
+      <a href="#/firmware">Firmware</a>
+      <a href="#/setup">Setup</a>
+      <a href="#/log">Log</a>
+    </nav>
+    <div class="spacer"></div>
+    <span id="conn" class="pill">…</span>
+  </header>
+  <main id="app"></main>
+
+  <!-- phone navigation -->
+  <nav id="bnav" aria-label="Main">
+    <a href="#/overview" data-page="overview"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Overview</span></a>
+    <a href="#/controls" data-page="controls"><svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg><span>Controls</span></a>
+    <a href="#/charts" data-page="charts"><svg viewBox="0 0 24 24"><path d="M4 20V10m6 10V4m6 16v-7m5 7H3"/></svg><span>Charts</span></a>
+    <a href="#/devices" data-page="devices device"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 11h6"/></svg><span>Devices</span></a>
+    <button id="more-btn" type="button" data-page="more"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>More</span></button>
+  </nav>
+  <div id="sheet" hidden>
+    <div class="sheet-bg" data-close></div>
+    <div class="sheet">
+      <div class="sheet-grip"></div>
+      <div class="sheet-grid">
+        <a href="#/gridboss"><span>🔌</span>GridBOSS</a>
+        <a href="#/automations"><span>🤖</span>Automations</a>
+        <a href="#/storm"><span>⛈</span>Storm Mode</a>
+        <a href="#/integrations"><span>📡</span>MQTT / evcc</a>
+        <a href="#/firmware"><span>⬆️</span>Firmware</a>
+        <a href="#/setup"><span>⚙️</span>Setup</a>
+        <a href="#/log"><span>📜</span>Log</a>
+        <a href="#/devices"><span>🔋</span>Devices</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-wrap" id="toasts"></div>
+  <script src="/static/app.js"></script>
+  <script src="/static/app2.js"></script>
+  <script src="/static/app3.js"></script>
+  <script src="/static/app4.js"></script>
+  <script>
+    // phone nav: highlight + "More" sheet
+    (function () {
+      const sheet = document.getElementById("sheet");
+      const open = (v) => { sheet.hidden = !v; document.body.classList.toggle("sheet-open", v); };
+      document.getElementById("more-btn").onclick = () => open(sheet.hidden);
+      sheet.addEventListener("click", (e) => { if (e.target.closest("[data-close], a")) open(false); });
+      const mark = () => {
+        const page = (location.hash.replace(/^#\/?/, "") || "overview").split("/")[0];
+        let hit = false;
+        document.querySelectorAll("#bnav [data-page]").forEach((a) => {
+          const on = a.dataset.page.split(" ").includes(page);
+          a.classList.toggle("active", on); hit ||= on;
+        });
+        document.getElementById("more-btn").classList.toggle("active", !hit);
+        document.querySelectorAll("#sheet a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#/" + page));
+      };
+      window.addEventListener("hashchange", () => { open(false); mark(); });
+      mark();
+      if ("serviceWorker" in navigator && window.isSecureContext) {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      }
+    })();
+  </script>
+</body>
+</html>
