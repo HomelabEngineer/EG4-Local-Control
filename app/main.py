@@ -15,10 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from . import auth as A
+from . import mfa as MF
 from .cloud import CloudLink
 from .config import DATA_DIR, AppConfig, DeviceConfig, load_config, save_config
 from .automations import METRICS, OPS, Engine, http_webhook
@@ -69,6 +71,10 @@ class State:
     lic: licensing.License = licensing.License()
     lic_checked: float = 0.0
     import_task: Any = None
+    users: Any = None
+    throttle: Any = None
+    throttle_ip: Any = None
+    mfa_fails: dict = {}
 
 
 S = State()
@@ -269,6 +275,18 @@ async def _services() -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     S.cfg = load_config()
+    S.users = A.UserStore(DATA_DIR / "users.json")
+    S.throttle = A.Throttle(5)  # per username + IP
+    S.throttle_ip = A.Throttle(30)
+    S.mfa_fails = {}  # per IP (everyone may share a reverse proxy's IP)
+    if S.cfg.web_password and not S.users.active:  # old single shared password → an "admin" user
+        u = S.users.create("admin", "admin")
+        u["pw"] = A.hash_password(S.cfg.web_password)  # keep the old password even if it's short
+        S.users.save()
+        _LOGGER.warning("Converted the old web password into user 'admin' (same password).")
+    S.cfg.web_password = ""
+    if AUTH_BYPASS:
+        _LOGGER.warning("AUTH_DISABLED is set: anyone who can reach this app has full admin access.")
     save_config(S.cfg)
     S.cloud = CloudLink()
     S.mgr = Manager(_effective(S.cfg), History(DATA_DIR / "history.db", S.cfg.history_days))
@@ -297,60 +315,790 @@ app = FastAPI(title="EG4 Local Control", version=__version__, lifespan=lifespan)
 
 
 # ---------------------------------------------------------------------- auth
-def _token() -> str:
-    return hmac.new(S.cfg.secret.encode(), S.cfg.web_password.encode(), hashlib.sha256).hexdigest()
+AUTH_BYPASS = os.environ.get("AUTH_DISABLED", "").lower() in ("1", "true", "yes")
+PUBLIC_API = {"/api/auth", "/api/login", "/api/logout"}
+# (method, regex, role). First match wins; GETs default to viewer, everything else to admin.
+ROLE_RULES = [
+    ("*", r"^/api/me/", "viewer"),
+    ("GET", r"^/api/(config|integrations|users|auth/settings)$", "admin"),
+    ("GET", r"^/api/(users/|cloud/|firmware|import/)", "admin"),
+    ("GET", r"^/api/devices/[^/]+/backup$", "admin"),
+    ("GET", r"^/api/(automations|evcc)$", "operator"),
+    ("POST", r"^/api/devices/[^/]+/(set|action)$", "operator"),
+    ("POST", r"^/api/group$", "operator"),
+    ("POST", r"^/api/automations/[^/]+/run$", "operator"),
+    ("POST", r"^/api/storm/(manual|check)$", "operator"),
+    ("POST", r"^/api/evcc/", "operator"),
+    ("POST", r"^/api/(forecast/refresh|sim/grid)$", "operator"),
+    ("PUT", r"^/api/(dashboard|automations|storm)$", "operator"),
+]
 
 
-def _authed(request: Request) -> bool:
-    if not S.cfg.web_password:
-        return True
+def _required_role(method: str, path: str) -> str:
+    import re as _re
+
+    for m, rx, role in ROLE_RULES:
+        if (m == "*" or m == method) and _re.match(rx, path):
+            return role
+    return "viewer" if method in ("GET", "HEAD") else "admin"
+
+
+def _secure(request: Request) -> bool:
+    return (request.headers.get("x-forwarded-proto") or request.url.scheme) == "https"
+
+
+def _base_url(request: Request) -> str:
+    oc = S.cfg.auth.oidc
+    if oc.base_url.strip():
+        return oc.base_url.strip().rstrip("/")
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc).split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
+def _who(request: Request) -> tuple[dict | None, str, str, dict | None]:
+    """(user, role, method, session) for this request. role "" means not signed in."""
+    if AUTH_BYPASS or not S.users.active:
+        return None, "admin", "open", None
     tok = S.cfg.api_token
     if tok:
         given = request.query_params.get("token") or request.headers.get("authorization", "").removeprefix("Bearer ").strip()
         if given and hmac.compare_digest(given, tok):
-            return True
-    return hmac.compare_digest(request.cookies.get("eg4l", ""), _token())
+            return None, S.cfg.auth.api_token_role, "token", None
+    sess = A.unsign(S.cfg.secret, request.cookies.get(A.SESSION_COOKIE, ""))
+    if sess:
+        u = S.users.get(sess.get("u", ""))
+        if u and not u.get("disabled") and u.get("sv", 1) == sess.get("v"):
+            if sess.get("s"):  # signed in, but must set up two-factor before doing anything else
+                return u, "", "setup", sess
+            return u, u["role"], sess.get("m", "pw"), sess
+    return None, "", "", None
+
+
+def _set_session(resp, request: Request, u: dict, method: str, setup: bool = False) -> None:
+    days = max(1, min(int(S.cfg.auth.session_days or 30), 365))
+    now = int(time.time())
+    life = 1800 if setup else days * 86400
+    data = {"u": u["id"], "v": u.get("sv", 1), "m": method, "iat": now, "exp": now + life}
+    if setup:
+        data["s"] = 1
+    resp.set_cookie(A.SESSION_COOKIE, A.sign(S.cfg.secret, data), max_age=life, httponly=True, samesite="lax",
+                    secure=_secure(request), path="/")
+
+
+# ---------------------------------------------------------------------- two-factor gate
+MFA_TICKET = "eg4l_mfa"
+WA_COOKIE = "eg4l_wa"
+
+
+def _mfa_required(u: dict) -> bool:
+    pol = S.cfg.auth.mfa_policy
+    return bool(u.get("mfa_required")) or pol == "all" or (pol == "admins" and u.get("role") == "admin")
+
+
+def _mfa_gate(u: dict, method: str) -> str:
+    """none | challenge (ask for a code or passkey) | setup (must enrol first)."""
+    if method == "sso" and not S.cfg.auth.mfa_sso:
+        return "none"  # the identity provider handles two-factor
+    if MF.has_mfa(u):
+        return "challenge"
+    return "setup" if _mfa_required(u) else "none"
+
+
+def _finish_login(resp, request: Request, u: dict, method: str) -> str:
+    """Set the right cookie for a user who passed the first factor. Returns the gate."""
+    gate = _mfa_gate(u, method)
+    if gate == "challenge":
+        resp.set_cookie(MFA_TICKET, A.sign(S.cfg.secret, {"u": u["id"], "v": u.get("sv", 1), "m": method,
+                                                          "n": __import__("secrets").token_hex(8),
+                                                          "exp": int(time.time()) + 300}),
+                        max_age=300, httponly=True, samesite="lax", secure=_secure(request), path="/api/login")
+    elif gate == "setup":
+        _set_session(resp, request, u, method, setup=True)
+    else:
+        _set_session(resp, request, u, method)
+        S.users.touch(u, {"pw": "password", "sso": "sso", "passkey": "passkey"}.get(method, method))
+    return gate
+
+
+def _ticket(request: Request) -> tuple[dict, dict]:
+    t = A.unsign(S.cfg.secret, request.cookies.get(MFA_TICKET, ""))
+    u = S.users.get(t["u"]) if t else None
+    if not t or not u or u.get("disabled") or u.get("sv", 1) != t.get("v"):
+        raise HTTPException(401, "Your sign-in step expired. Start again.")
+    if S.mfa_fails.get(t["n"], 0) >= 5:
+        raise HTTPException(429, "Too many wrong codes. Start the sign-in again.")
+    return t, u
+
+
+def _mfa_done(request: Request, t: dict, u: dict) -> JSONResponse:
+    S.mfa_fails.pop(t["n"], None)
+    r = JSONResponse({"ok": True, "recovery_left": len(u.get("recovery") or [])})
+    _set_session(r, request, u, t.get("m", "pw"))
+    r.delete_cookie(MFA_TICKET, path="/api/login")
+    S.users.touch(u, {"pw": "password", "sso": "sso"}.get(t.get("m"), t.get("m", "")) + " + 2FA")
+    _LOGGER.info("%s passed two-factor sign-in", u["username"])
+    return r
+
+
+def _rp(request: Request) -> tuple[str, str, str]:
+    return MF.rp_for(_base_url(request))
+
+
+def _wa_set(resp, request: Request, challenge: bytes, purpose: str, uid: str = "") -> None:
+    resp.set_cookie(WA_COOKIE, A.sign(S.cfg.secret, {"c": A.b64e(challenge), "p": purpose, "u": uid,
+                                                     "exp": int(time.time()) + 300}),
+                    max_age=300, httponly=True, samesite="strict", secure=_secure(request), path="/api")
+
+
+def _wa_get(request: Request, purpose: str, uid: str = "") -> bytes:
+    d = A.unsign(S.cfg.secret, request.cookies.get(WA_COOKIE, ""))
+    if not d or d.get("p") != purpose or (uid and d.get("u") != uid):
+        raise HTTPException(400, "The passkey request expired. Try again.")
+    return A.b64d(d["c"])
 
 
 @app.middleware("http")
 async def auth_mw(request: Request, call_next):
     p = request.url.path
-    if p.startswith("/api/") and p not in ("/api/auth", "/api/login") and not _authed(request):
-        return JSONResponse({"detail": "login required"}, status_code=401)
-    if p.startswith("/api/") and _needs_pro(request.method, p) and not _pro():
-        return JSONResponse({"detail": LICENSE_MSG, "license_required": True}, status_code=402)
+    S.users.refresh()
+    if p in ("/docs", "/redoc", "/openapi.json", "/docs/oauth2-redirect"):
+        role = _who(request)[1]
+        if not role:
+            return (JSONResponse({"detail": "login required"}, status_code=401) if p == "/openapi.json"
+                    else RedirectResponse(f"/login?next={p}", status_code=303))
+        if not A.role_ok(role, "admin"):
+            return JSONResponse({"detail": "The API docs are for admins."}, status_code=403)
+    if p.startswith("/api/") and p not in PUBLIC_API and not p.startswith("/api/login/"):
+        user, role, method, sess = _who(request)
+        need = _required_role(request.method, p)
+        if method == "setup" and p.startswith("/api/me/mfa"):
+            request.state.user, request.state.role, request.state.method = user, "", "setup"
+            return await call_next(request)
+        if not role:
+            if method == "setup":
+                return JSONResponse({"detail": "Set up two-factor sign-in first.", "mfa_setup": True}, status_code=401)
+            return JSONResponse({"detail": "login required"}, status_code=401)
+        if not A.role_ok(role, need):
+            return JSONResponse({"detail": f"Your account ({role}) can't do this. It needs the {need} role."},
+                                status_code=403)
+        request.state.user, request.state.role, request.state.method = user, role, method
+        if _needs_pro(request.method, p) and not _pro():
+            return JSONResponse({"detail": LICENSE_MSG, "license_required": True}, status_code=402)
+    else:
+        sess = None
     resp = await call_next(request)
+    if sess and not sess.get("s") and sess.get("exp", 0) - time.time() < S.cfg.auth.session_days * 86400 / 2:
+        u = S.users.get(sess["u"])
+        if u:
+            _set_session(resp, request, u, sess.get("m", "pw"))  # sliding renewal
     if p.startswith("/static/"):
         # versioned URLs (?v=...) may be cached forever; anything else must revalidate,
         # so browsers / reverse proxies never keep serving an old UI after an update
         resp.headers["Cache-Control"] = ("public, max-age=31536000, immutable"
                                          if request.query_params.get("v") else "no-cache")
-    elif p.startswith("/api/"):
+    elif p.startswith("/api/") or p.startswith("/auth/") or p == "/login":
         resp.headers["Cache-Control"] = "no-store"
     return resp
 
 
+def _sso_public() -> dict:
+    oc = S.cfg.auth.oidc
+    on = bool(oc.enabled and oc.issuer and oc.client_id)
+    return {"enabled": on, "name": oc.name or "SSO", "auto_redirect": on and oc.auto_redirect}
+
+
 @app.get("/api/auth")
-async def auth(request: Request):
-    return {"required": bool(S.cfg.web_password), "ok": _authed(request), "version": __version__}
+async def auth_status(request: Request):
+    user, role, method, _ = _who(request)
+    local = S.cfg.auth.local_login or not _sso_public()["enabled"]
+    rp_problem = _rp(request)[2]
+    return {"required": S.users.active and not AUTH_BYPASS, "ok": bool(role), "role": role or None,
+            "method": method or None, "user": A.public(user) if user else None, "bypass": AUTH_BYPASS,
+            "first_run": not S.users.active, "local_login": local, "setup": method == "setup",
+            "mfa_required": bool(user and _mfa_required(user)),
+            "passkey_login": local and not rp_problem and any(u.get("passkeys") for u in S.users.users),
+            "passkey_problem": rp_problem, "sso": _sso_public(), "version": __version__}
 
 
 @app.post("/api/login")
-async def login(body: dict = Body(...)):
-    if not S.cfg.web_password or hmac.compare_digest(str(body.get("password", "")), S.cfg.web_password):
-        r = JSONResponse({"ok": True})
-        if S.cfg.web_password:
-            r.set_cookie("eg4l", _token(), httponly=True, samesite="strict", max_age=86400 * 365)
-        return r
-    await asyncio.sleep(1)
-    raise HTTPException(401, "wrong password")
+async def login(request: Request, body: dict = Body(...)):
+    if not S.users.active or AUTH_BYPASS:
+        return {"ok": True}
+    if not S.cfg.auth.local_login and _sso_public()["enabled"]:
+        raise HTTPException(403, f"Password sign-in is turned off. Use {S.cfg.auth.oidc.name or 'SSO'}.")
+    name = str(body.get("username", "")).strip()
+    ip = request.client.host if request.client else ""
+    pair = f"{ip}|{name.lower()}"
+    if S.throttle.blocked(pair) or S.throttle_ip.blocked(ip):
+        raise HTTPException(429, "Too many failed sign-ins. Wait 10 minutes and try again.")
+    u = S.users.by_name(name)
+    if not u or u.get("disabled") or not u.get("pw") or not A.check_password(str(body.get("password", "")), u["pw"]):
+        S.throttle.fail(pair)
+        S.throttle_ip.fail(ip)
+        _LOGGER.warning("Failed sign-in for %r from %s", name, ip)
+        await asyncio.sleep(1)
+        raise HTTPException(401, "Wrong username or password")
+    S.throttle.ok(pair)
+    gate = _mfa_gate(u, "pw")
+    r = JSONResponse({"ok": gate == "none", "mfa": gate == "challenge", "setup": gate == "setup",
+                      "methods": MF.methods(u) if gate == "challenge" else []})
+    _finish_login(r, request, u, "pw")
+    _LOGGER.info("%s entered the right password%s", u["username"],
+                 {"challenge": "; asking for two-factor", "setup": "; must set up two-factor"}.get(gate, ""))
+    return r
+
+
+# ---------------------------------------------------------------------- second step of sign-in
+@app.get("/api/login/mfa")
+async def login_mfa_info(request: Request):
+    t, u = _ticket(request)
+    return {"username": u["username"], "methods": MF.methods(u), "passkey_problem": _rp(request)[2]}
+
+
+@app.post("/api/login/mfa")
+async def login_mfa(request: Request, body: dict = Body(...)):
+    t, u = _ticket(request)
+    code = str(body.get("code", "")).strip()
+    ok = False
+    if body.get("recovery"):
+        ok = MF.use_recovery_code(u, code)
+        if ok:
+            S.users.save()
+            _LOGGER.warning("%s used a recovery code (%d left)", u["username"], len(u.get("recovery") or []))
+    elif (u.get("totp") or {}).get("secret"):
+        step = MF.check_totp(u["totp"]["secret"], code, u["totp"].get("last", -1))
+        if step is not None:
+            u["totp"]["last"] = step
+            S.users.save()
+            ok = True
+    if not ok:
+        S.mfa_fails[t["n"]] = S.mfa_fails.get(t["n"], 0) + 1
+        _LOGGER.warning("Wrong two-factor code for %s", u["username"])
+        await asyncio.sleep(1)
+        raise HTTPException(401, "That code didn't work." if not body.get("recovery") else "That recovery code didn't work.")
+    return _mfa_done(request, t, u)
+
+
+@app.post("/api/login/mfa/passkey/options")
+async def login_mfa_pk_options(request: Request):
+    t, u = _ticket(request)
+    rp_id, _, problem = _rp(request)
+    if problem:
+        raise HTTPException(400, problem)
+    opts, ch = MF.authentication_options(rp_id, u)
+    r = JSONResponse(json.loads(opts))
+    _wa_set(r, request, ch, "mfa", u["id"])
+    return r
+
+
+@app.post("/api/login/mfa/passkey/verify")
+async def login_mfa_pk_verify(request: Request, body: dict = Body(...)):
+    t, u = _ticket(request)
+    rp_id, origin, _ = _rp(request)
+    ch = _wa_get(request, "mfa", u["id"])
+    cred = body.get("credential") or {}
+    owner, pk = MF.find_passkey([u], str(cred.get("id", "")))
+    if not pk:
+        S.mfa_fails[t["n"]] = S.mfa_fails.get(t["n"], 0) + 1
+        raise HTTPException(401, "That passkey isn't registered to this account.")
+    try:
+        pk["count"] = MF.verify_authentication(cred, ch, rp_id, origin, pk, require_uv=False)
+    except Exception as err:  # noqa: BLE001
+        S.mfa_fails[t["n"]] = S.mfa_fails.get(t["n"], 0) + 1
+        raise HTTPException(401, f"Passkey check failed: {err}") from err
+    pk["last_used"] = int(time.time())
+    S.users.save()
+    r = _mfa_done(request, t, u)
+    r.delete_cookie(WA_COOKIE, path="/api")
+    return r
+
+
+# ---------------------------------------------------------------------- sign in with only a passkey
+@app.post("/api/login/passkey/options")
+async def login_pk_options(request: Request):
+    rp_id, _, problem = _rp(request)
+    if problem:
+        raise HTTPException(400, problem)
+    if not (S.cfg.auth.local_login or not _sso_public()["enabled"]):
+        raise HTTPException(403, "Local sign-in is turned off.")
+    opts, ch = MF.authentication_options(rp_id, None)
+    r = JSONResponse(json.loads(opts))
+    _wa_set(r, request, ch, "login")
+    return r
+
+
+@app.post("/api/login/passkey/verify")
+async def login_pk_verify(request: Request, body: dict = Body(...)):
+    ip = request.client.host if request.client else ""
+    if S.throttle_ip.blocked(ip):
+        raise HTTPException(429, "Too many failed sign-ins. Wait 10 minutes and try again.")
+    if not (S.cfg.auth.local_login or not _sso_public()["enabled"]):
+        raise HTTPException(403, "Local sign-in is turned off.")
+    rp_id, origin, _ = _rp(request)
+    ch = _wa_get(request, "login")
+    cred = body.get("credential") or {}
+    u, pk = MF.find_passkey(S.users.users, str(cred.get("id", "")))
+    if not pk or u.get("disabled"):
+        S.throttle_ip.fail(ip)
+        raise HTTPException(401, "This passkey isn't registered here.")
+    try:
+        # user verification (PIN / biometrics) is required, so the passkey counts as two factors
+        pk["count"] = MF.verify_authentication(cred, ch, rp_id, origin, pk, require_uv=True)
+    except Exception as err:  # noqa: BLE001
+        S.throttle_ip.fail(ip)
+        raise HTTPException(401, f"Passkey check failed: {err}") from err
+    pk["last_used"] = int(time.time())
+    S.users.save()
+    r = JSONResponse({"ok": True})
+    _set_session(r, request, u, "passkey")
+    r.delete_cookie(WA_COOKIE, path="/api")
+    S.users.touch(u, "passkey")
+    _LOGGER.info("%s signed in with a passkey", u["username"])
+    return r
+
+
+# ---------------------------------------------------------------------- my two-factor settings
+def _me(request: Request) -> dict:
+    u = getattr(request.state, "user", None)
+    if not u:
+        raise HTTPException(400, "Only signed-in users have two-factor settings.")
+    return u
+
+
+def _first_factor_added(request: Request, resp_body: dict, u: dict) -> JSONResponse:
+    """After adding a factor: hand out recovery codes once, and lift a setup-only session."""
+    if not u.get("recovery"):
+        codes, hashes = MF.new_recovery_codes(u["id"])
+        u["recovery"] = hashes
+        resp_body["recovery_codes"] = codes
+    S.users.save()
+    r = JSONResponse(resp_body | {"ok": True})
+    if getattr(request.state, "method", "") == "setup":
+        sess = A.unsign(S.cfg.secret, request.cookies.get(A.SESSION_COOKIE, "")) or {}
+        _set_session(r, request, u, sess.get("m", "pw"))
+        S.users.touch(u, "password + 2FA set up")
+        _LOGGER.info("%s set up two-factor sign-in", u["username"])
+    return r
+
+
+def _check_can_remove(u: dict, removing: str) -> None:
+    left_totp = bool((u.get("totp") or {}).get("secret")) and removing != "totp"
+    left_pk = len(u.get("passkeys") or []) - (1 if removing == "passkey" else 0) > 0
+    if _mfa_required(u) and not (left_totp or left_pk):
+        raise HTTPException(400, "Two-factor sign-in is required for your account. Add another method first.")
+
+
+@app.get("/api/me/mfa")
+async def my_mfa(request: Request):
+    u = _me(request)
+    rp_problem = _rp(request)[2]
+    return MF.summary(u) | {"required": _mfa_required(u), "passkey_problem": rp_problem,
+                            "passkey_list": [{k: p.get(k) for k in ("id", "name", "created", "last_used")}
+                                             for p in u.get("passkeys") or []]}
+
+
+@app.post("/api/me/mfa/totp/start")
+async def my_totp_start(request: Request):
+    u = _me(request)
+    secret = MF.new_secret()
+    u["totp_pending"] = {"secret": secret, "exp": int(time.time()) + 900}
+    S.users.save()
+    uri = MF.otpauth_uri(secret, u["username"])
+    return {"secret": MF.pretty_secret(secret), "uri": uri, "qr": MF.qr_svg(uri), "issuer": MF.ISSUER,
+            "account": u["username"]}
+
+
+@app.post("/api/me/mfa/totp/confirm")
+async def my_totp_confirm(request: Request, body: dict = Body(...)):
+    u = _me(request)
+    pend = u.get("totp_pending") or {}
+    if not pend or pend.get("exp", 0) < time.time():
+        raise HTTPException(400, "Setup expired. Start again.")
+    step = MF.check_totp(pend["secret"], str(body.get("code", "")))
+    if step is None:
+        await asyncio.sleep(1)
+        raise HTTPException(400, "That code didn't match. Check the time on your phone and try the next code.")
+    u["totp"] = {"secret": pend["secret"], "last": step, "added": int(time.time())}
+    u.pop("totp_pending", None)
+    return _first_factor_added(request, {}, u)
+
+
+@app.delete("/api/me/mfa/totp")
+async def my_totp_delete(request: Request):
+    u = _me(request)
+    _check_can_remove(u, "totp")
+    u.pop("totp", None)
+    if not MF.has_mfa(u):
+        u.pop("recovery", None)
+    S.users.save()
+    _LOGGER.info("%s removed their authenticator app", u["username"])
+    return {"ok": True}
+
+
+@app.post("/api/me/mfa/passkey/options")
+async def my_pk_options(request: Request):
+    u = _me(request)
+    rp_id, _, problem = _rp(request)
+    if problem:
+        raise HTTPException(400, problem)
+    opts, ch = MF.registration_options(rp_id, u)
+    r = JSONResponse(json.loads(opts))
+    _wa_set(r, request, ch, "reg", u["id"])
+    return r
+
+
+@app.post("/api/me/mfa/passkey/verify")
+async def my_pk_verify(request: Request, body: dict = Body(...)):
+    u = _me(request)
+    rp_id, origin, _ = _rp(request)
+    ch = _wa_get(request, "reg", u["id"])
+    try:
+        pk = MF.verify_registration(body.get("credential") or {}, ch, rp_id, origin, str(body.get("name") or ""))
+    except Exception as err:  # noqa: BLE001
+        raise HTTPException(400, f"Passkey registration failed: {err}") from err
+    if MF.find_passkey(S.users.users, pk["id"])[1]:
+        raise HTTPException(400, "That passkey is already registered.")
+    u.setdefault("passkeys", []).append(pk)
+    _LOGGER.info("%s added passkey %r", u["username"], pk["name"])
+    r = _first_factor_added(request, {"passkey": {k: pk[k] for k in ("id", "name", "created")}}, u)
+    r.delete_cookie(WA_COOKIE, path="/api")
+    return r
+
+
+@app.put("/api/me/mfa/passkey/{pid}")
+async def my_pk_rename(pid: str, request: Request, body: dict = Body(...)):
+    u = _me(request)
+    pk = next((p for p in u.get("passkeys") or [] if p["id"] == pid), None)
+    if not pk:
+        raise HTTPException(404, "unknown passkey")
+    pk["name"] = str(body.get("name") or "Passkey").strip()[:60]
+    S.users.save()
+    return {"ok": True}
+
+
+@app.delete("/api/me/mfa/passkey/{pid}")
+async def my_pk_delete(pid: str, request: Request):
+    u = _me(request)
+    if not any(p["id"] == pid for p in u.get("passkeys") or []):
+        raise HTTPException(404, "unknown passkey")
+    _check_can_remove(u, "passkey")
+    u["passkeys"] = [p for p in u["passkeys"] if p["id"] != pid]
+    if not MF.has_mfa(u):
+        u.pop("recovery", None)
+    S.users.save()
+    return {"ok": True}
+
+
+@app.post("/api/me/mfa/recovery")
+async def my_recovery(request: Request):
+    u = _me(request)
+    if not MF.has_mfa(u):
+        raise HTTPException(400, "Set up an authenticator app or passkey first.")
+    codes, hashes = MF.new_recovery_codes(u["id"])
+    u["recovery"] = hashes
+    S.users.save()
+    return {"recovery_codes": codes}
 
 
 @app.post("/api/logout")
-async def logout():
-    r = JSONResponse({"ok": True})
-    r.delete_cookie("eg4l")
+async def logout(request: Request):
+    _, _, method, _ = _who(request)
+    target = "/login?logged_out=1"
+    oc = S.cfg.auth.oidc
+    if method == "sso" and oc.single_logout and _sso_public()["enabled"]:
+        try:
+            disc = await A.discover(oc.issuer)
+            if disc.get("end_session_endpoint"):
+                q = {"client_id": oc.client_id, "post_logout_redirect_uri": _base_url(request) + target}
+                hint = request.cookies.get("eg4l_idt")
+                if hint:
+                    q["id_token_hint"] = hint
+                from urllib.parse import urlencode
+
+                target = disc["end_session_endpoint"] + ("&" if "?" in disc["end_session_endpoint"] else "?") + urlencode(q)
+        except A.OIDCError as err:
+            _LOGGER.info("single logout skipped: %s", err)
+    r = JSONResponse({"ok": True, "redirect": target})
+    r.delete_cookie(A.SESSION_COOKIE, path="/")
+    r.delete_cookie("eg4l_idt", path="/api/logout")
+    r.delete_cookie("eg4l", path="/")  # legacy cookie
     return r
+
+
+@app.post("/api/me/password")
+async def my_password(request: Request, body: dict = Body(...)):
+    u = getattr(request.state, "user", None)
+    if not u:
+        raise HTTPException(400, "Only signed-in users have a password here.")
+    if u.get("pw") and not A.check_password(str(body.get("current", "")), u["pw"]):
+        await asyncio.sleep(1)
+        raise HTTPException(400, "Your current password is wrong")
+    try:
+        u = S.users.update(u["id"], password=str(body.get("new", "")))
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    r = JSONResponse({"ok": True})
+    _set_session(r, request, u, request.state.method)  # stay signed in here; other sessions end
+    return r
+
+
+@app.post("/api/me/logout-all")
+async def my_logout_all(request: Request):
+    u = getattr(request.state, "user", None)
+    if not u:
+        raise HTTPException(400, "Not signed in as a user")
+    S.users.bump(u["id"])
+    r = JSONResponse({"ok": True, "redirect": "/login?logged_out=1"})
+    r.delete_cookie(A.SESSION_COOKIE, path="/")
+    return r
+
+
+# ---------------------------------------------------------------------- users (admin)
+@app.get("/api/users")
+async def users_list():
+    return {"users": [A.public(u) for u in S.users.users], "roles": list(A.ROLES)}
+
+
+@app.post("/api/users")
+async def users_create(request: Request, body: dict = Body(...)):
+    first = not S.users.active
+    role = "admin" if first else str(body.get("role", "viewer"))
+    if first and not body.get("password"):
+        raise HTTPException(400, "The first admin needs a password.")
+    try:
+        u = S.users.create(str(body.get("username", "")).strip(), role, password=str(body.get("password", "")),
+                           name=str(body.get("name", "")).strip(), email=str(body.get("email", "")).strip())
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    if body.get("mfa_required"):
+        u = S.users.update(u["id"], mfa_required=True)
+    _LOGGER.warning("User %s created (%s)%s", u["username"], role, " — login is now required" if first else "")
+    r = JSONResponse({"ok": True, "user": A.public(u), "first": first})
+    if first:
+        _set_session(r, request, u, "pw")
+    return r
+
+
+@app.put("/api/users/{uid}")
+async def users_update(uid: str, request: Request, body: dict = Body(...)):
+    me = getattr(request.state, "user", None)
+    allowed = {k: body[k] for k in ("username", "name", "email", "role", "disabled", "password", "clear_password",
+                                    "unlink_sso", "mfa_required") if k in body}
+    if me and me["id"] == uid and (allowed.get("disabled") or allowed.get("role", "admin") != "admin"):
+        raise HTTPException(400, "You can't disable yourself or remove your own admin role.")
+    try:
+        u = S.users.update(uid, **allowed)
+    except KeyError:
+        raise HTTPException(404, "unknown user") from None
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    _LOGGER.info("User %s updated", u["username"])
+    return {"ok": True, "user": A.public(u)}
+
+
+@app.delete("/api/users/{uid}")
+async def users_delete(uid: str, request: Request):
+    me = getattr(request.state, "user", None)
+    if me and me["id"] == uid:
+        raise HTTPException(400, "You can't delete your own account.")
+    try:
+        S.users.delete(uid)
+    except KeyError:
+        raise HTTPException(404, "unknown user") from None
+    except ValueError as err:
+        raise HTTPException(400, str(err)) from err
+    return {"ok": True}
+
+
+@app.post("/api/users/{uid}/mfa/reset")
+async def users_mfa_reset(uid: str):
+    try:
+        u = S.users.update(uid, reset_mfa=True)
+    except KeyError:
+        raise HTTPException(404, "unknown user") from None
+    _LOGGER.warning("Two-factor sign-in reset for %s", u["username"])
+    return {"ok": True, "user": A.public(u)}
+
+
+@app.post("/api/users/{uid}/logout")
+async def users_logout(uid: str):
+    S.users.bump(uid)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------- auth settings (admin)
+@app.get("/api/auth/settings")
+async def auth_settings_get(request: Request):
+    a = S.cfg.auth.model_dump()
+    if a["oidc"]["client_secret"]:
+        a["oidc"]["client_secret"] = MASK
+    return {"settings": a, "redirect_uri": _base_url(request) + "/auth/oidc/callback",
+            "roles": list(A.ROLES), "bypass": AUTH_BYPASS}
+
+
+@app.put("/api/auth/settings")
+async def auth_settings_put(request: Request, body: dict = Body(...)):
+    from .config import AuthConfig
+
+    cur = S.cfg.auth.model_dump()
+    oc = body.get("oidc") or {}
+    if oc.get("client_secret") == MASK:
+        oc["client_secret"] = cur["oidc"]["client_secret"]
+    for k in ("admin_groups", "operator_groups", "viewer_groups"):
+        if isinstance(oc.get(k), str):
+            oc[k] = [g.strip() for g in oc[k].replace("\n", ",").split(",") if g.strip()]
+    if oc.get("default_role") not in (*A.ROLES, "none", None):
+        raise HTTPException(400, "Unknown default role")
+    if body.get("api_token_role") not in (*A.ROLES, None):
+        raise HTTPException(400, "Unknown API token role")
+    if body.get("mfa_policy") not in ("off", "admins", "all", None):
+        raise HTTPException(400, "Unknown two-factor policy")
+    try:
+        new = AuthConfig.model_validate(cur | body | {"oidc": cur["oidc"] | oc})
+    except Exception as err:  # noqa: BLE001
+        raise HTTPException(400, str(err)) from err
+    sso_on = new.oidc.enabled and new.oidc.issuer and new.oidc.client_id
+    if not new.local_login and not sso_on:
+        raise HTTPException(400, "Turn on single sign-on before turning off password sign-in.")
+    if not new.local_login and getattr(request.state, "method", "") != "sso":
+        raise HTTPException(400, "Sign in once with single sign-on before turning off password sign-in, "
+                                 "so you know it works.")
+    await _save_part(auth=new)
+    _LOGGER.info("Sign-in settings saved")
+    return await auth_settings_get(request)
+
+
+@app.post("/api/auth/oidc/test")
+async def oidc_test(body: dict = Body(default={})):
+    issuer = (body.get("issuer") or S.cfg.auth.oidc.issuer).strip()
+    try:
+        d = await A.discover(issuer, force=True)
+    except A.OIDCError as err:
+        raise HTTPException(400, str(err)) from err
+    warn = []
+    if d.get("issuer", "").rstrip("/") != issuer.rstrip("/"):
+        warn.append(f"The provider says its issuer is {d.get('issuer')} — use exactly that.")
+    if "S256" not in (d.get("code_challenge_methods_supported") or ["S256"]):
+        warn.append("The provider doesn't list PKCE S256 support.")
+    return {"ok": True, "issuer": d.get("issuer"), "authorization_endpoint": d.get("authorization_endpoint"),
+            "end_session": bool(d.get("end_session_endpoint")), "warnings": warn}
+
+
+# ---------------------------------------------------------------------- OIDC sign-in
+def _login_error(msg: str) -> RedirectResponse:
+    from urllib.parse import quote
+
+    _LOGGER.warning("SSO sign-in failed: %s", msg)
+    return RedirectResponse(f"/login?error={quote(msg)}", status_code=303)
+
+
+@app.get("/auth/oidc/start")
+async def oidc_start(request: Request, next: str = "/"):
+    oc = S.cfg.auth.oidc
+    if not _sso_public()["enabled"]:
+        return _login_error("Single sign-on isn't set up")
+    try:
+        disc = await A.discover(oc.issuer)
+    except A.OIDCError as err:
+        return _login_error(str(err))
+    import secrets as _s
+
+    state, nonce = _s.token_urlsafe(24), _s.token_urlsafe(24)
+    verifier, challenge = A.pkce_pair()
+    redirect_uri = _base_url(request) + "/auth/oidc/callback"
+    url = A.auth_url(disc, oc.client_id, redirect_uri, oc.scopes, state, nonce, challenge)
+    r = RedirectResponse(url, status_code=303)
+    r.set_cookie(A.OIDC_COOKIE, A.sign(S.cfg.secret, {"s": state, "n": nonce, "c": verifier, "r": redirect_uri,
+                                                      "next": A.safe_next(next), "exp": int(time.time()) + 600}),
+                 max_age=600, httponly=True, samesite="lax", secure=_secure(request), path="/auth/oidc")
+    return r
+
+
+@app.get("/auth/oidc/callback")
+async def oidc_callback(request: Request):
+    oc = S.cfg.auth.oidc
+    q = request.query_params
+    if q.get("error"):
+        return _login_error(q.get("error_description") or q.get("error"))
+    st = A.unsign(S.cfg.secret, request.cookies.get(A.OIDC_COOKIE, ""))
+    if not st or not q.get("state") or not hmac.compare_digest(st["s"], q.get("state", "")):
+        return _login_error("The sign-in request expired or came from another browser. Try again.")
+    if not _sso_public()["enabled"]:
+        return _login_error("Single sign-on isn't set up")
+    try:
+        disc = await A.discover(oc.issuer)
+        tok = await A.exchange(disc, oc.client_id, oc.client_secret, q.get("code", ""), st["r"], st["c"])
+        if not tok.get("id_token"):
+            raise A.OIDCError("The provider returned no ID token. Is the 'openid' scope set?")
+        claims = await A.verify_id_token(disc, tok["id_token"], oc.client_id, st["n"], oc.client_secret)
+        claims = (await A.userinfo(disc, tok.get("access_token", ""))) | claims  # ID token wins on conflicts
+    except A.OIDCError as err:
+        return _login_error(str(err))
+    except Exception as err:  # noqa: BLE001
+        return _login_error(f"{type(err).__name__}: {err}")
+    iss, sub = claims["iss"], str(claims["sub"])
+    email = str(claims.get("email") or "")
+    verified = claims.get("email_verified") in (True, "true")
+    uname = str(claims.get("preferred_username") or (email.split("@")[0] if email else "") or claims.get("nickname") or sub)
+    disp = str(claims.get("name") or uname)
+    groups = A.groups_of(claims, oc.groups_claim)
+    role, by_group = A.role_from_groups(groups, oc)
+    any_groups = bool(oc.admin_groups or oc.operator_groups or oc.viewer_groups)
+
+    u = S.users.by_sso(iss, sub)
+    if not u and oc.link_by_email and email and verified:
+        u = S.users.by_email(email)
+        if u:
+            u["sso_iss"], u["sso_sub"] = iss, sub
+            S.users.save()
+            _LOGGER.warning("Linked SSO account %s to existing user %s by e-mail", email, u["username"])
+    if not u:
+        if not oc.auto_create:
+            return _login_error(f"There's no account here for {email or uname}. Ask an admin to add you.")
+        if role is None:
+            return _login_error(f"{email or uname} isn't in a group that's allowed to use this app.")
+        try:
+            u = S.users.create(S.users.unique_name(uname), role, name=disp, email=email, sso_iss=iss, sso_sub=sub)
+        except ValueError as err:
+            return _login_error(str(err))
+        _LOGGER.warning("Created user %s (%s) from %s", u["username"], role, oc.name or "SSO")
+    else:
+        if u.get("disabled"):
+            return _login_error(f"The account {u['username']} is disabled.")
+        if oc.sync_role and (by_group or oc.default_role == "none" or any_groups):
+            if role is None:
+                return _login_error(f"{email or uname} isn't in a group that's allowed to use this app.")
+            if role != u["role"]:
+                try:
+                    S.users.update(u["id"], role=role)
+                    _LOGGER.info("%s's role set to %s from groups", u["username"], role)
+                except ValueError as err:
+                    _LOGGER.warning("Kept %s's role: %s", u["username"], err)
+        ch = {k: v for k, v in (("name", disp), ("email", email)) if v and u.get(k) != v}
+        if ch:
+            S.users.update(u["id"], **ch)
+    from urllib.parse import quote as _q
+
+    nxt = st.get("next") or "/"
+    r = RedirectResponse(nxt, status_code=303)
+    gate = _finish_login(r, request, u, "sso")
+    if gate == "challenge":
+        r.headers["location"] = f"/login?mfa=1&next={_q(nxt)}"
+    elif gate == "setup":
+        r.headers["location"] = f"/login?setup=1&next={_q(nxt)}"
+    _LOGGER.info("%s signed in (%s)%s", u["username"], oc.name or "SSO", "" if gate == "none" else f"; two-factor {gate}")
+    r.delete_cookie(A.OIDC_COOKIE, path="/auth/oidc")
+    if oc.single_logout and len(tok["id_token"]) < 3500:
+        r.set_cookie("eg4l_idt", tok["id_token"], httponly=True, samesite="lax", secure=_secure(request),
+                     path="/api/logout", max_age=S.cfg.auth.session_days * 86400)
+    return r
+
+
+@app.get("/login")
+async def login_page():
+    html = _versioned((STATIC / "login.html").read_text())
+    return HTMLResponse(html, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
 
 
 # ---------------------------------------------------------------------- helpers
@@ -595,6 +1343,7 @@ async def get_config():
     c["web_password"] = MASK if c["web_password"] else ""
     c.pop("license_key", None)
     c.pop("github_token", None)
+    c.pop("auth", None)  # managed under /api/auth/settings
     return c
 
 
@@ -615,6 +1364,8 @@ async def put_config(body: dict = Body(...)):
     body["license_key"] = cur["license_key"]
     body["github_token"] = cur["github_token"]
     body["github_entitlement"] = cur["github_entitlement"]
+    body["auth"] = cur["auth"]
+    body["web_password"] = ""
     if not _pro():
         for k in PRO_SECTIONS:
             body[k] = cur[k]
@@ -853,7 +1604,7 @@ async def integrations(request: Request):
         pass
     return {"mqtt": S.mqtt.status(), "probe": S.probe.status(), "batterymode": S.bmode.mode, "evcc": S.evcc,
             "yaml": evcc_yaml(S.cfg.mqtt.prefix or "eg4local", base, S.cfg.api_token, cap),
-            "token": S.cfg.api_token, "auth_required": bool(S.cfg.web_password)}
+            "token": S.cfg.api_token, "auth_required": S.users.active and not AUTH_BYPASS}
 
 
 @app.get("/api/evcc")
@@ -1042,8 +1793,13 @@ async def manifest():
 
 
 @app.get("/")
-async def index():
+async def index(request: Request):
     from fastapi.responses import HTMLResponse
 
+    if not _who(request)[1]:  # keep the #/page part of the URL through the login
+        return HTMLResponse('<!doctype html><meta name="viewport" content="width=device-width"><script>'
+                            'location.replace("/login?next="+encodeURIComponent(location.pathname+location.search+location.hash))'
+                            '</script><noscript><meta http-equiv="refresh" content="0;url=/login"></noscript>',
+                            headers={"Cache-Control": "no-store"})
     html = _versioned((STATIC / "index.html").read_text())
     return HTMLResponse(html, headers={"Cache-Control": "no-cache, no-store, must-revalidate"})
