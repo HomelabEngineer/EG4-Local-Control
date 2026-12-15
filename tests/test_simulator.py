@@ -66,6 +66,16 @@ def test_end_to_end():
         gb = c.get("/api/devices/sim3/settings").json()
         assert gb["ports"][0]["mode"] == 1
         assert c.post("/api/devices/sim3/set", json={"key": "PORT_MODE_4", "value": 2}).json()["ok"]
+        # restart writes only reg 11 bit 7; GridBOSS can't be restarted; reconnect brings a device back
+        assert c.post("/api/devices/sim1/action", json={"action": "reboot"}).json()["ok"]
+        assert c.get("/api/devices/sim1/registers?start=11&count=1").json()["values"][0]["value"] == 128
+        assert c.post("/api/devices/sim3/action", json={"action": "reboot"}).status_code == 400
+        assert c.post("/api/devices/sim3/action", json={"action": "reconnect"}).json()["ok"]
+        for _ in range(40):
+            if c.get("/api/state").json()["system"]["online"] == 3:
+                break
+            asyncio.run(asyncio.sleep(0.5))
+        assert c.get("/api/state").json()["system"]["online"] == 3
 
 
 def test_automations_storm_evcc_import():
