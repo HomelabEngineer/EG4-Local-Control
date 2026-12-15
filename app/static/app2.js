@@ -359,6 +359,7 @@ PAGES.charts = (el, p) => {
   const ret = _charts(el, p);
   const sel = $("[data-range]", el);
   sel.insertAdjacentHTML("beforeend", `<option value="2160">90 days</option><option value="8760">1 year</option>`);
+  if (typeof hasRole === "function" && !hasRole("admin")) return ret;  // importing history is for admins
   const box = document.createElement("div");
   box.className = "card";
   box.style.marginTop = "14px";

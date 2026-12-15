@@ -12,7 +12,7 @@ async function api(path, opts = {}) {
   const o = { headers: { "Content-Type": "application/json" }, ...opts };
   if (o.body && typeof o.body !== "string") o.body = JSON.stringify(o.body);
   const r = await fetch(path, o);
-  if (r.status === 401 && path !== "/api/login") { showLogin(); throw new Error("login required"); }
+  if (r.status === 401 && path !== "/api/login") { toLogin(); throw new Error("login required"); }
   let data = null;
   try { data = await r.json(); } catch { /* empty */ }
   if (!r.ok) throw new Error((data && (data.detail || data.error)) || r.statusText);
@@ -892,7 +892,6 @@ PAGES.setup = (el) => {
       <div class="card"><h2>General</h2><div class="form">
         <label class="field">Poll interval (s)<input type="number" min="3" max="300" data-poll value="${cfg.poll_interval}"></label>
         <label class="field">History days<input type="number" min="1" max="3650" data-hist value="${cfg.history_days}"></label>
-        <label class="field">Web UI password (blank = none)<input type="password" data-wp value="${esc(cfg.web_password)}"></label>
         <label class="row small"><input type="checkbox" data-sim ${cfg.simulator ? "checked" : ""}> Simulator (2× FlexBOSS21 + GridBOSS)</label>
         <label class="field">Layout on <b>this device</b> (not saved to server)<select data-layout>
           <option value="auto">Automatic (by screen width)</option><option value="mobile">Always phone layout</option><option value="desktop">Always desktop layout</option></select></label>
@@ -921,7 +920,6 @@ PAGES.setup = (el) => {
     cfg.cloud = { enabled: $("[data-c-en]", el).checked, username: $("[data-c-user]", el).value.trim(), password: $("[data-c-pass]", el).value, base_url: $("[data-c-url]", el).value };
     cfg.poll_interval = Number($("[data-poll]", el).value);
     cfg.history_days = Number($("[data-hist]", el).value);
-    cfg.web_password = $("[data-wp]", el).value;
     cfg.simulator = $("[data-sim]", el).checked;
   };
   const save = async () => { collect(); await run(() => api("/api/config", { method: "PUT", body: cfg }), "Saved — reconnecting devices"); setTimeout(refreshState, 1500); };
@@ -997,19 +995,16 @@ PAGES.log = (el) => {
 };
 
 // ------------------------------------------------------------------ login & boot
-function showLogin() {
-  $("nav").style.display = "none";
-  $("#app").innerHTML = `<div class="card login"><h2>Sign in</h2><form data-login class="grid"><input type="password" placeholder="Password" data-pw autofocus><button class="primary">Sign in</button></form></div>`;
-  $("[data-login]").onsubmit = async (e) => {
-    e.preventDefault();
-    try { await post("/api/login", { password: $("[data-pw]").value }); $("nav").style.display = ""; boot(); } catch (err) { toast(err.message, true); }
-  };
+let AUTH = null;
+function toLogin() {
+  location.replace("/login?next=" + encodeURIComponent(location.pathname + location.search + location.hash));
 }
 async function boot() {
-  const a = await fetch("/api/auth").then((r) => r.json());
-  if (a.required && !a.ok) { showLogin(); return; }
+  AUTH = await fetch("/api/auth", { cache: "no-store" }).then((r) => r.json());
+  if (AUTH.required && !AUTH.ok) { toLogin(); return; }
+  if (typeof onAuth === "function") onAuth(AUTH);
   await refreshState();
   route();
   if (!window._polling) { window._polling = setInterval(refreshState, 3000); }
 }
-boot();
+window.addEventListener("load", () => boot());

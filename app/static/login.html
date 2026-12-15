@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sign in · EG4 Local Control</title>
+  <meta name="theme-color" content="#0d1117">
+  <meta name="color-scheme" content="dark">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; box-sizing: border-box; }
+    .box { width: 100%; max-width: 400px; }
+    .brand { display: flex; align-items: center; gap: 8px; justify-content: center; font-weight: 700; font-size: 18px; margin-bottom: 18px; }
+    .box form { display: grid; gap: 10px; }
+    .box input:not([type=checkbox]) { width: 100%; box-sizing: border-box; padding: 11px 12px; font-size: 15px; }
+    .box .wide-btn { width: 100%; padding: 11px; font-size: 15px; }
+    .or { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 14px 0; }
+    .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+    .msg { border-radius: 8px; padding: 10px 12px; font-size: 13px; margin-bottom: 12px; }
+    .msg.err { background: #2a1515; color: #ffb4b4; border: 1px solid #5a2a2a; }
+    .msg.ok { background: #13261d; color: #9fe6c3; border: 1px solid #24553d; }
+    .foot { text-align: center; margin-top: 14px; font-size: 12px; }
+    .linkish { background: none !important; border: 0 !important; min-height: 0 !important; color: var(--muted); text-decoration: underline; cursor: pointer; padding: 4px; font-size: 13px; }
+    .choice { display: grid; gap: 10px; }
+    .choice button { display: block !important; width: 100%; text-align: left; padding: 12px 14px; }
+    .choice small { display: block; color: var(--muted); font-weight: 400; margin-top: 3px; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="brand"><span>⚡</span> EG4 Local Control</div>
+    <div class="card">
+      <h2 style="margin-bottom:14px" id="title">Sign in</h2>
+      <div class="msg err" id="err" hidden></div>
+      <div class="msg ok" id="info" hidden></div>
+      <div id="step"></div>
+    </div>
+    <div class="foot muted" id="ver"></div>
+  </div>
+  <script src="/static/mfa.js"></script>
+  <script>
+    "use strict";
+    const q = new URLSearchParams(location.search);
+    const next = (() => { const n = q.get("next") || "/"; return n.startsWith("/") && !n.startsWith("//") && !n.includes("\\") ? n : "/"; })();
+    const $ = (id) => document.getElementById(id);
+    const step = $("step");
+    const esc = MFA.esc;
+    const show = (id, text) => { const el = $(id); if (text != null) el.textContent = text; el.hidden = false; };
+    const hide = (id) => { $(id).hidden = true; };
+    const done = () => location.replace(next);
+    let A = null;
+
+    if (q.get("error")) show("err", q.get("error"));
+    if (q.has("logged_out")) show("info", "You've been signed out.");
+
+    // ---------------------------------------------------------- step 1: credentials
+    function credentials() {
+      $("title").textContent = "Sign in";
+      const sso = A.sso && A.sso.enabled, pk = A.passkey_login && MFA.supported();
+      step.innerHTML = `
+        ${sso ? `<button class="primary wide-btn" id="sso">Sign in with ${esc(A.sso.name || "SSO")}</button>` : ""}
+        ${pk ? `<button class="wide-btn" id="pk" style="margin-top:${sso ? 10 : 0}px">🔑 Sign in with a passkey</button>` : ""}
+        ${(sso || pk) && A.local_login ? `<div class="or">or</div>` : ""}
+        ${A.local_login ? `<form id="pw">
+          <input id="u" name="username" autocomplete="username webauthn" placeholder="Username" autocapitalize="none" spellcheck="false" required>
+          <input id="p" name="password" type="password" autocomplete="current-password" placeholder="Password" required>
+          <button id="go" class="wide-btn ${sso || pk ? "" : "primary"}">Sign in</button></form>`
+          : `<p class="muted small" style="margin:12px 0 0;text-align:center">Password sign-in is turned off.</p>`}`;
+      if (sso) $("sso").onclick = () => { location.href = "/auth/oidc/start?next=" + encodeURIComponent(next); };
+      if (pk) $("pk").onclick = async () => {
+        hide("err");
+        try { await MFA.getPasskey("/api/login/passkey/options", "/api/login/passkey/verify"); done(); } catch (e) { show("err", e.message); }
+      };
+      if (!A.local_login) return;
+      setTimeout(() => $("u").focus(), 50);
+      $("pw").onsubmit = async (e) => {
+        e.preventDefault();
+        $("go").disabled = true;
+        hide("err"); hide("info");
+        try {
+          const d = await MFA.req("POST", "/api/login", { username: $("u").value, password: $("p").value });
+          if (d.mfa) secondFactor(d.methods, $("u").value);
+          else if (d.setup) setup();
+          else done();
+        } catch (err) {
+          show("err", err.message);
+          $("p").value = "";
+          $("p").focus();
+        } finally { if ($("go")) $("go").disabled = false; }
+      };
+    }
+
+    // ---------------------------------------------------------- step 2: code or passkey
+    function secondFactor(methods, username) {
+      $("title").textContent = "Two-factor sign-in";
+      hide("info");
+      const hasT = methods.includes("totp"), hasP = methods.includes("passkey") && MFA.supported(), hasR = methods.includes("recovery");
+      let recovery = !hasT && !hasP;
+      const draw = () => {
+        step.innerHTML = `
+          ${username ? `<p class="small muted" style="margin-top:0">Signing in as <b>${esc(username)}</b></p>` : ""}
+          ${hasP && !recovery ? `<button class="primary wide-btn" id="pk">🔑 Use a passkey</button>${hasT ? `<div class="or">or</div>` : ""}` : ""}
+          ${hasT || recovery ? `<form id="cf">
+            <input id="code" ${recovery ? `placeholder="Recovery code (xxxxx-xxxxx)" autocapitalize="none" spellcheck="false"` : `inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="6-digit code from your app" style="font-size:18px;letter-spacing:2px;text-align:center"`} required>
+            <button class="wide-btn ${hasP && !recovery ? "" : "primary"}" id="vf">Verify</button></form>` : ""}
+          <div style="text-align:center;margin-top:10px">
+            ${hasR ? `<button class="linkish" id="rc">${recovery ? "Use your app or passkey instead" : "Lost your phone? Use a recovery code"}</button><br>` : ""}
+            <a class="linkish" href="/login?next=${encodeURIComponent(next)}">Start over</a></div>`;
+        if ($("rc")) $("rc").onclick = () => { recovery = !recovery; hide("err"); draw(); };
+        if ($("pk")) $("pk").onclick = async () => {
+          hide("err");
+          try { await MFA.getPasskey("/api/login/mfa/passkey/options", "/api/login/mfa/passkey/verify"); done(); } catch (e) { show("err", e.message); }
+        };
+        const code = $("code");
+        if (!code) return;
+        setTimeout(() => code.focus(), 50);
+        const go = async () => {
+          $("vf").disabled = true; hide("err");
+          try { await MFA.req("POST", "/api/login/mfa", { code: code.value, recovery }); done(); } catch (e) {
+            show("err", e.message);
+            code.value = ""; code.focus();
+            if (e.status === 401 && /expired/.test(e.message)) setTimeout(() => location.reload(), 1500);
+          } finally { if ($("vf")) $("vf").disabled = false; }
+        };
+        $("cf").onsubmit = (e) => { e.preventDefault(); go(); };
+        if (!recovery) code.oninput = () => { if (code.value.replace(/\D/g, "").length === 6) go(); };
+      };
+      draw();
+    }
+
+    // ---------------------------------------------------------- forced setup
+    function setup() {
+      $("title").textContent = "Set up two-factor sign-in";
+      hide("info");
+      const pkOk = MFA.supported() && !A.passkey_problem;
+      step.innerHTML = `<p class="small" style="margin-top:0">Your administrator requires a second step when you sign in. Choose one (you can add the other later under Account):</p>
+        <div class="choice">
+          <button id="t">📱 Authenticator app<small>Google Authenticator, Microsoft Authenticator, Authy, 1Password…</small></button>
+          <button id="k" ${pkOk ? "" : "disabled"}>🔑 Passkey<small>${pkOk ? "Face ID, Touch ID, Windows Hello, your phone or a security key" : esc(A.passkey_problem || "This browser can't use passkeys here.")}</small></button>
+        </div>
+        <div style="text-align:center;margin-top:12px"><button class="linkish" id="out">Sign out</button></div>`;
+      $("out").onclick = async () => { await MFA.req("POST", "/api/logout").catch(() => {}); location.replace("/login?logged_out=1"); };
+      const finish = async (d) => {
+        if (d.recovery_codes) {
+          $("title").textContent = "Recovery codes";
+          await MFA.recoveryView(step, d.recovery_codes, "Continue");
+        }
+        done();
+      };
+      $("t").onclick = async () => {
+        hide("err");
+        try { await finish(await MFA.totpSetup(step)); } catch (e) { if (e.message !== "cancelled") show("err", e.message); setup(); }
+      };
+      $("k").onclick = async () => {
+        hide("err");
+        try { await finish(await MFA.addPasskey(MFA.passkeyName())); } catch (e) { show("err", e.message); }
+      };
+    }
+
+    // ---------------------------------------------------------- start
+    fetch("/api/auth", { cache: "no-store" }).then((r) => r.json()).then(async (a) => {
+      A = a;
+      $("ver").textContent = "v" + (a.version || "");
+      if (a.setup) { setup(); return; }
+      if (a.ok || !a.required) { done(); return; }
+      if (q.has("mfa")) {  // coming back from SSO
+        try { const m = await MFA.req("GET", "/api/login/mfa"); secondFactor(m.methods, m.username); return; } catch (e) { show("err", e.message); }
+      }
+      if (a.sso && a.sso.enabled && a.sso.auto_redirect && !q.has("local") && !q.has("logged_out") && !q.has("error") && !q.has("mfa")) {
+        show("info", "Redirecting to " + (a.sso.name || "SSO") + "…");
+        location.href = "/auth/oidc/start?next=" + encodeURIComponent(next);
+        return;
+      }
+      credentials();
+    }).catch(() => show("err", "Can't reach the server."));
+  </script>
+</body>
+</html>
