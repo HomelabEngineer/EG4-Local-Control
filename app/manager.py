@@ -287,6 +287,14 @@ class Manager:
     def kick(self, dev: Dev) -> None:
         dev.wake.set()
 
+    async def reconnect(self, dev: Dev) -> None:
+        """Drop the link and let the poll loop open a fresh one."""
+        async with dev.lock:
+            await self._close(dev)
+        dev.status = "connecting"
+        dev.error = ""
+        self.kick(dev)
+
     # ------------------------------------------------------------------ aggregates
     def inverters(self) -> list[Dev]:
         return [d for d in self.devs.values() if d.kind == "inverter"]

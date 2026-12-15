@@ -45,6 +45,9 @@ _LOGGER = logging.getLogger("eg4local")
 STATIC = Path(__file__).parent / "static"
 MASK = "••••••••"
 GEN_REMOTE_REG = 225  # MIDBOX_HOLD_GEN_REMOTE_CTRL on the GridBOSS
+# Luxpower/EG4 Modbus protocol: holding reg 11 "ResetSetting"; bit 7 = InvReboot (restart inverter).
+# The other bits of reg 11 are reset commands, so only ever write exactly this value.
+REBOOT_REG, REBOOT_VALUE = 11, 1 << 7
 
 
 class State:
@@ -418,9 +421,30 @@ async def set_value(dev_id: str, body: dict = Body(...)):
 
 async def _action(d, body: dict) -> Any:
     a = body.get("action")
+    if a == "reconnect":
+        await S.mgr.reconnect(d)
+        _LOGGER.warning("%s: reconnect requested", d.cfg.name)
+        return True
     obj = d.obj
     if obj is None:
         raise RuntimeError(f"{d.cfg.name} is not connected")
+    if a == "reboot":
+        if d.kind != "inverter":
+            raise ValueError("Only inverters support a remote restart. Use Reconnect for the GridBOSS or a dongle.")
+        if S.mgr.metrics().get("grid_down") and not body.get("force"):
+            raise ValueError("The grid is down. Restarting an inverter now cuts power to the backed-up loads. "
+                             "Tick 'restart anyway' to do it.")
+        _LOGGER.warning("%s: RESTART requested (reg %s = %s)", d.cfg.name, REBOOT_REG, REBOOT_VALUE)
+        try:
+            await S.mgr.write_raw(d, {REBOOT_REG: REBOOT_VALUE}, verify=False)
+        except Exception as err:  # noqa: BLE001 - the link often drops as the inverter goes down
+            _LOGGER.info("%s: link dropped after restart command (%s)", d.cfg.name, err)
+
+        async def _later():
+            await asyncio.sleep(8)
+            await S.mgr.reconnect(d)
+        asyncio.create_task(_later())
+        return {"restarting": True}
     if a == "refresh":
         S.mgr.kick(d)
         return True

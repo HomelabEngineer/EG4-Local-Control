@@ -395,8 +395,9 @@ PAGES.overview = (el) => {
 // ------------------------------------------------------------------ CONTROLS (system-wide)
 PAGES.controls = (el) => {
   const load = async () => {
-    el.innerHTML = `<h1>System controls</h1>${chargePanelHtml("*")}${gbs().length ? `<div class="card" style="margin-top:14px" data-gen><h2>GridBOSS generator</h2><div class="muted small">Reading…</div></div>` : ""}<div class="card" style="margin-top:14px"><h2>All inverters</h2><div data-tbl class="muted">Reading settings from every inverter…</div></div>`;
+    el.innerHTML = `<h1>System controls</h1>${chargePanelHtml("*")}${gbs().length ? `<div class="card" style="margin-top:14px" data-gen><h2>GridBOSS generator</h2><div class="muted small">Reading…</div></div>` : ""}<div class="card" style="margin-top:14px"><h2>All inverters</h2><div data-tbl class="muted">Reading settings from every inverter…</div></div><div class="card" style="margin-top:14px" data-rst></div>`;
     if (gbs().length) loadGenerator($("[data-gen]", el));
+    restartCard($("[data-rst]", el));
     $("[data-boost-status]", el).innerHTML = boostStatus("*");
     const cols = [];
     for (const d of invs()) {
@@ -413,6 +414,37 @@ PAGES.controls = (el) => {
   let n = 0;
   return { update: () => { const s = $("[data-boost-status]", el); if (s) s.innerHTML = boostStatus("*"); const g = $("[data-gen]", el); if (g && ++n % 3 === 0) loadGenerator(g); }, reload: load };
 };
+
+function restartCard(box) {
+  const list = devs();
+  box.innerHTML = `<h2>Restart &amp; reconnect</h2>
+    <p class="muted small"><b>Restart</b> reboots an inverter, the same as "Restart inverter" in the EG4 portal (reg 11 bit 7). Expect a short power interruption on its outputs while it restarts, and restart parallel units one at a time.
+    <b>Reconnect</b> only drops and re-opens this app's link to a device or dongle, which fixes a stuck connection without touching the hardware. The GridBOSS and the dongles have no documented remote reboot; power-cycle them by hand if Reconnect doesn't help.</p>
+    ${list.length ? `<table><thead><tr><th>Device</th><th>Kind</th><th>Status</th><th></th></tr></thead><tbody>${list.map((d) => `<tr>
+      <td>${esc(d.name)}</td><td>${d.kind === "gridboss" ? "GridBOSS" : d.kind === "inverter" ? "Inverter" : esc(d.kind || "?")}</td><td>${esc(d.status || "?")}</td>
+      <td style="text-align:right;white-space:nowrap">${d.kind === "inverter" ? `<button class="danger" data-reboot="${d.id}" ${d.status !== "online" ? "disabled" : ""}>Restart</button> ` : ""}<button data-recon="${d.id}">Reconnect</button></td></tr>`).join("")}</tbody></table>` : `<div class="muted">No devices configured.</div>`}`;
+  $$("[data-recon]", box).forEach((b) => (b.onclick = async () => {
+    b.disabled = true;
+    try { await run(() => post(`/api/devices/${b.dataset.recon}/action`, { action: "reconnect" }), "Reconnecting…"); }
+    catch { /* toasted */ } finally { setTimeout(() => restartCard(box), 3000); }
+  }));
+  $$("[data-reboot]", box).forEach((b) => (b.onclick = async () => {
+    const d = devs().find((x) => x.id === b.dataset.reboot);
+    const par = d?.info?.parallel_number;
+    if (!(await confirmBox(`Restart ${d?.name || "inverter"}?`,
+      `The inverter reboots and its outputs (including backed-up loads) may drop for a short time.${par ? " It's in a parallel system, so restart one unit at a time and let each come back first." : ""} It reconnects here on its own within a minute or two.`,
+      "Restart", true))) return;
+    b.disabled = true;
+    const send = (force) => post(`/api/devices/${d.id}/action`, { action: "reboot", force });
+    try { await run(() => send(false), "Restart sent"); }
+    catch (e) {
+      if (/grid is down/i.test(e.message || "") && await confirmBox("Grid is down — restart anyway?",
+        "The grid is down, so the inverter is the only power source for your backed-up loads. Restarting it now will cut power to them until it's back.", "Restart anyway", true)) {
+        try { await run(() => send(true), "Restart sent"); } catch { /* toasted */ }
+      }
+    } finally { setTimeout(() => restartCard(box), 3000); }
+  }));
+}
 
 async function loadGenerator(box) {
   let list;
