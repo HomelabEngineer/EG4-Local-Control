@@ -1,7 +1,6 @@
 # EG4 Local Control
 
 ![EG4 Local Control overview: live power flow, devices, GridBOSS smart ports and 24-hour chart](docs/screenshot.png)
-(Solar Forecast not shown, some UI improvements are planned)
 
 A self-hosted Docker container with a web UI. It replaces the EG4 Monitor portal for
 FlexBOSS / GridBOSS systems (and other EG4 / Luxpower hybrids such as 18kPV, 12kPV, XP),
@@ -33,8 +32,11 @@ and it works over your LAN without Home Assistant.
   every holding register).
 * **Firmware:** check for and start inverter and GridBOSS updates, follow progress, and list
   your dongles. See the limits below.
-* Network scan, connection tester, optional web password, event log, and a built-in
-  **simulator** so you can try everything without hardware.
+* **Users and roles** (viewer, operator, admin) with optional **single sign-on** through
+  Authentik, Keycloak, Authelia or any other OpenID Connect provider, and **two-factor
+  sign-in** with an authenticator app or passkeys.
+* Network scan, connection tester, event log, and a built-in **simulator** so you can try
+  everything without hardware.
 
 
 ## Free vs. supporter features
@@ -126,8 +128,9 @@ it never ramps the car up. The probe handles this:
 All thresholds are adjustable. For tight control, use a 5 s poll interval here and a 10–15 s
 `interval` in evcc.
 
-If the web UI has a password, generate an **API token**. evcc (or scripts) can then use
-`?token=` or `Authorization: Bearer`.
+If sign-in is turned on, generate an **API token**. evcc (or scripts) can then use
+`?token=` or `Authorization: Bearer`. The token gets the role set under Setup → Single sign-on →
+API token role. evcc needs **Operator** to switch the battery mode.
 
 ## Automations & alerts
 
@@ -299,6 +302,117 @@ It is the same button as on the EG4 portal's Grid Sell tab. It speeds up the zer
 loop so the system doesn't back-feed. Use it with **Export to grid** off, and apply it to
 all inverters in a parallel system.
 
+## Users, roles and single sign-on
+
+Until you create an account, anyone who can reach the app has full control, as before. Under
+**Setup → Users & sign-in**, create an admin account: from then on everyone has to sign in.
+Each user has one of three roles:
+
+| Role | Can |
+|---|---|
+| **Viewer** | See everything: overview, charts, devices, settings, log. Changes nothing. |
+| **Operator** | Also use the controls: grid charging, inverter settings and schedules, GridBOSS ports and generator, restart/reconnect, Storm Mode, automations. |
+| **Admin** | Everything, including Setup, users, sign-in settings, devices, firmware, MQTT/evcc, data import, raw register writes and the license. |
+
+The server enforces roles on every API call; the UI also hides what an account can't use. A
+viewer account suits a wall tablet or kiosk.
+
+Other details:
+
+* Sessions last 30 days by default and renew while in use. Changing a password, disabling a
+  user or **Sign out on all devices** ends that user's other sessions right away.
+* Five wrong passwords for one username from one address lock that pair for 10 minutes.
+  Other users aren't affected, even behind a shared reverse proxy.
+* If you used the old single web password (or `WEB_PASSWORD`), it becomes a user named
+  `admin` with the same password the first time the new version starts.
+
+### Single sign-on (OpenID Connect)
+
+Works with Authentik, Keycloak, Authelia, Pocket ID, Zitadel, Entra ID, Google and other
+standard OpenID Connect providers. It uses the authorization code flow with PKCE, and the ID
+token's signature, issuer, audience, expiry and nonce are all checked.
+
+**Authentik example:**
+
+1. In Authentik, go to **Applications → Providers → Create → OAuth2/OpenID Provider**:
+   * **Client type:** Confidential.
+   * **Redirect URIs:** Strict, and the URI shown under Setup → Single sign-on in this app,
+     for example `https://eg4.example.com/auth/oidc/callback`.
+   * **Signing key:** pick one (for example the authentik self-signed certificate), so ID
+     tokens are signed with RS256. If you leave it empty, Authentik signs with the client
+     secret (HS256). That also works here, but a signing key is the better setup.
+2. Create an **Application** linked to that provider. Note its slug, plus the provider's
+   Client ID and Client Secret.
+3. Optional: create groups such as `eg4-admins` and `eg4-operators` and add people to them.
+   Authentik sends group names in the `groups` claim with the default `profile` scope.
+4. In this app, open **Setup → Single sign-on**, turn it on and fill in:
+   * **Issuer URL:** `https://auth.example.com/application/o/<application-slug>/`
+   * **Client ID** and **Client secret** from step 2.
+   * **Admin groups / Operator groups:** for example `eg4-admins` and `eg4-operators`.
+5. Press **Test connection**, then **Save sign-in settings**. The login page now shows
+   **Sign in with Authentik**.
+
+Options:
+
+* **Create users on first sign-in.** New people get a role from their groups. Anyone not in
+  a listed group gets the **default role**. Set the default to *Refuse sign-in* to allow only
+  the listed groups.
+* **Update roles from groups at every sign-in** keeps roles in step with your provider.
+* **Link to an existing user with the same verified e-mail** attaches SSO to an account you
+  created by hand. This only applies when the provider marks the e-mail as verified.
+* **Skip the login page and go straight to Authentik.** Opening the app sends you directly to
+  the provider. Use `/login?local=1` to reach the password form.
+* **Allow username + password sign-in** can be turned off once SSO works. The app only lets
+  you do this while you're signed in through SSO, so you can't lock yourself out by accident.
+* **Signing out here also signs out of Authentik** ends the provider session too (single
+  logout).
+* **Public URL of this app.** Set this if the redirect URI shown is wrong, for example behind
+  a reverse proxy that doesn't pass `X-Forwarded-Proto` and `X-Forwarded-Host`.
+
+### Two-factor sign-in (authenticator app and passkeys)
+
+Each local user can add a second step under the account badge (top right) → **Two-factor
+sign-in**:
+
+* **Authenticator app.** Scan the QR code with Google Authenticator, Microsoft
+  Authenticator, Authy, 1Password, Bitwarden or similar, or type the key in by hand. Then
+  enter the 6-digit code to turn it on. Each code works only once.
+* **Passkeys.** Face ID, Touch ID, Windows Hello, a phone or a security key. A passkey can
+  be the second step after a password, and it also adds a **Sign in with a passkey** button to
+  the login page, so no password is needed. Passkeys need the app opened over **HTTPS with a
+  host name** (for example `https://eg4.example.com` through your reverse proxy). This is a
+  browser rule, so they can't be used on a plain `http://192.168.x.x` address.
+* **Recovery codes.** Turning on the first method shows 10 one-time codes to save. Each one
+  replaces the second step once if you lose your phone or passkey. You can get a new set any
+  time.
+
+Admins set the rules under **Setup → Sign-in security**:
+
+* **Require two-factor for password sign-in:** no, admins only, or everyone. You can also
+  require it for single users under Users → Edit.
+* People who must use two-factor and haven't set it up are walked through it right after
+  their password at the next sign-in. Until they finish, they can't do anything else.
+* **Also ask single sign-on users for two-factor here** is off by default, because
+  Authentik (or your other provider) usually handles two-factor itself. Turn it on to ask
+  SSO users for their authenticator app or passkey here as well.
+* Lost phone: Users → Edit → **Reset two-factor** removes their app, passkeys and recovery
+  codes and signs them out.
+* API tokens (evcc, scripts) skip two-factor. Keep the token secret and give it the lowest
+  role that works.
+
+Five wrong codes end the sign-in attempt. Authenticator secrets and passkey public keys are
+stored in `/data/users.json` (mode 600), and recovery codes only as hashes.
+
+### Locked out?
+
+* Reset or create an admin password from the server:
+  `docker exec -it eg4-local python -m app.auth reset-password admin`
+  The app picks up the change immediately.
+* Lost your authenticator and recovery codes:
+  `docker exec -it eg4-local python -m app.auth reset-mfa admin`
+* Or start the container once with `AUTH_DISABLED=1`. This switches sign-in off completely,
+  and the UI shows a red "sign-in bypassed" badge. Fix the problem, then remove the variable.
+
 ## Install as an app (PWA)
 
 The UI is an installable Progressive Web App, with a manifest, icons, a service worker and
@@ -384,7 +498,8 @@ docker build -t eg4-local-control .
 When building, uncomment `build: .` in `docker-compose.yml`.
 
 Configuration, history (SQLite) and boost state are kept in `/data`. The EG4 cloud password
-and the web password are stored in `/data/config.json` with mode 600.
+and the single sign-on client secret are stored in `/data/config.json`, and users (with
+scrypt-hashed passwords) in `/data/users.json`, both with mode 600.
 
 ## Honest limits
 
@@ -406,7 +521,11 @@ and the web password are stored in `/data/config.json` with mode 600.
 * **Scaling is confirmed only where it was verified.** Settings marked **raw** are written
   exactly as you type them, with a hint about the likely unit. Confirmed values (kW, V, %, A)
   are converted for you.
-  
+* **Untested against real FlexBOSS/GridBOSS hardware by me.** It was built and tested
+  against the bundled Modbus simulator, with the register maps from
+  [pylxpweb](https://github.com/joyfulhouse/pylxpweb) (live-verified on FlexBOSS21, 18kPV
+  and GridBOSS). Take a **Backup settings** snapshot before experimenting.
+
 ## Credits
 
 * [pylxpweb](https://github.com/joyfulhouse/pylxpweb) (MIT) handles transports, register
@@ -417,7 +536,8 @@ and the web password are stored in `/data/config.json` with mode 600.
 
 ## API
 
-Everything the UI does is available at `/api/*`, and FastAPI docs are at `/docs`. Examples:
+Everything the UI does is available at `/api/*`, and FastAPI docs are at `/docs` (admins only once
+sign-in is on). With sign-in on, add `-H "Authorization: Bearer <API token>"` to these. Examples:
 
 ```bash
 # quick charge every inverter for 60 minutes
