@@ -274,6 +274,21 @@ The generator must be wired to the GridBOSS start contacts with remote/auto star
 **Automations** can start or stop it too: use target "GridBOSS". There are templates for
 "Outage: start generator below 30%" and "stop at 85% or when the grid returns".
 
+## Restart & reconnect
+
+Under **Controls → Restart & reconnect**:
+
+* **Restart** (inverters only) does the same as "Restart inverter" in the EG4 portal. It writes
+  holding register 11 bit 7 (`ResetSetting.InvReboot`) and nothing else, because the register's
+  other bits are reset commands. The inverter's outputs can drop briefly while it restarts. In a
+  parallel system, restart one unit at a time. If the grid is down, the app asks a second time
+  before sending the restart.
+* **Reconnect** (any device) drops and re-opens this app's link to that device or dongle. It
+  doesn't touch the hardware.
+
+The GridBOSS and the Wi-Fi dongles have no documented remote reboot. If Reconnect doesn't help,
+power-cycle them by hand.
+
 ## Fast Zero Export
 
 **Controls** has a **Fast Zero Export** toggle (register 110 bit 1, `FUNC_RUN_WITHOUT_GRID`).
@@ -388,6 +403,10 @@ and the web password are stored in `/data/config.json` with mode 600.
 * **Scaling is confirmed only where it was verified.** Settings marked **raw** are written
   exactly as you type them, with a hint about the likely unit. Confirmed values (kW, V, %, A)
   are converted for you.
+* **Untested against real FlexBOSS/GridBOSS hardware by me.** It was built and tested
+  against the bundled Modbus simulator, with the register maps from
+  [pylxpweb](https://github.com/joyfulhouse/pylxpweb) (live-verified on FlexBOSS21, 18kPV
+  and GridBOSS). Take a **Backup settings** snapshot before experimenting.
 
 ## Credits
 
