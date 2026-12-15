@@ -1,5 +1,7 @@
 # EG4 Local Control
 
+![EG4 Local Control overview: live power flow, devices, GridBOSS smart ports and 24-hour chart](docs/screenshot.png)
+
 A self-hosted Docker container with a web UI. It replaces the EG4 Monitor portal for
 FlexBOSS / GridBOSS systems (and other EG4 / Luxpower hybrids such as 18kPV, 12kPV, XP),
 and it works over your LAN without Home Assistant.
