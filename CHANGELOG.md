@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.2 — 2026-12-16
+
+### Fixed
+- **"GitHub sign-in expired or was revoked" about once a day.** GitHub sign-ins from GitHub Apps
+  (and, from January 2027, all new OAuth apps) expire after 8 hours. The app now saves the
+  refresh token and renews the sign-in automatically. It refreshes only once even when several
+  checks run at the same time, because GitHub refresh tokens can only be used once.
+- A rejected GitHub sign-in no longer removes the unlock immediately. Lifetime supporters stay
+  unlocked; monthly sponsors keep the normal 7-day grace period from the last successful check.
+  Setup shows **Sign in again** instead of locking features.
+
 ## 1.2.1 — 2026-12-15
 
 ### Added
