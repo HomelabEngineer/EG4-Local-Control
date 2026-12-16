@@ -70,12 +70,39 @@ async def poll_device_flow(device_code: str) -> dict:
     ) as r:
         d = await r.json(content_type=None)
     if d.get("access_token"):
-        return {"token": d["access_token"]}
+        return {"token": d["access_token"], "auth": _auth_record(d)}
     err = d.get("error", "")
     if err in ("authorization_pending", "slow_down"):
         return {"pending": True, "slow_down": err == "slow_down"}
     raise RuntimeError({"expired_token": "The code expired — start again.",
                         "access_denied": "Sign-in was cancelled."}.get(err, d.get("error_description") or err))
+
+
+def _auth_record(d: dict) -> dict:
+    """Refresh data for expiring tokens (GitHub Apps, and all new OAuth apps from 2027).
+    Non-expiring tokens come without a refresh token and keep working as before."""
+    now = time.time()
+    if not d.get("refresh_token"):
+        return {}
+    return {"refresh": d["refresh_token"], "expires": now + int(d.get("expires_in") or 28800),
+            "refresh_expires": now + int(d.get("refresh_token_expires_in") or 15897600)}
+
+
+async def refresh_token(refresh: str) -> dict:
+    """Swap a refresh token for a new access + refresh token pair. Device-flow tokens need
+    no client secret. Each refresh token works once; the new one must be saved right away."""
+    async with aiohttp.ClientSession() as s, s.post(
+        "https://github.com/login/oauth/access_token",
+        data={"client_id": CLIENT_ID, "grant_type": "refresh_token", "refresh_token": refresh},
+        headers={"Accept": "application/json"}, timeout=aiohttp.ClientTimeout(total=20),
+    ) as r:
+        d = await r.json(content_type=None)
+    if d.get("access_token"):
+        return {"token": d["access_token"], "auth": _auth_record(d)}
+    err = d.get("error", "")
+    if err in ("bad_refresh_token", "unauthorized_client", "incorrect_client_credentials"):
+        raise PermissionError("GitHub sign-in expired or was revoked — sign in again")
+    raise RuntimeError(d.get("error_description") or err or "GitHub refused the token refresh")
 
 
 async def sponsorship(token: str) -> dict:
@@ -152,6 +179,14 @@ async def evaluate(token: str, prev: dict | None) -> dict:
         else:
             rec["detail"] = f"no sponsorship of @{SPONSORABLE} found"
     return rec
+
+
+def signed_out_record(prev: dict | None, detail: str) -> dict:
+    """GitHub no longer accepts the sign-in. Keep what was unlocked (lifetime stays; monthly
+    gets the normal grace period from the last good check) and ask the user to sign in again."""
+    prev = dict(prev or {})
+    prev.update(checked=time.time(), needs_signin=True, detail=detail)
+    return prev
 
 
 def still_valid(rec: dict | None) -> bool:

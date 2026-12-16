@@ -65,6 +65,13 @@ PAGES.setup = (el, parts) => {
     const g = lic.github || {};
     if (!g.configured) return `<div class="card tight" style="margin-top:10px"><b>Sign in with GitHub</b> isn't set up in this build yet.
       <div class="muted small">Add the GitHub OAuth App's Client ID (with Device Flow enabled) as <code>GITHUB_CLIENT_ID</code> in docker-compose, or in <code>DEFAULT_CLIENT_ID</code> in app/github_sponsor.py, then restart the container.</div></div>`;
+    if (g.signed_in && g.needs_signin) {
+      const until = g.kind === "lifetime" ? "" : g.valid && g.last_ok ? new Date((g.last_ok + g.grace_days * 86400) * 1000).toLocaleDateString() : "";
+      return `<div class="card tight" style="margin-top:10px"><div class="row between"><div><b>GitHub:</b> @${esc(g.login || "?")} — <span style="color:var(--warn)">sign in again</span>
+        <div class="muted small">GitHub no longer accepts the saved sign-in, so your sponsorship can't be re-checked.
+        ${g.kind === "lifetime" ? "Your lifetime unlock stays active." : until ? `Features stay unlocked until ${esc(until)}.` : ""}</div></div>
+        <div class="row"><button class="primary" data-ghin>Sign in again</button><button class="danger" data-ghout>Sign out</button></div></div></div>`;
+    }
     if (g.signed_in) {
       return `<div class="card tight" style="margin-top:10px"><div class="row between"><div><b>GitHub:</b> @${esc(g.login || "?")} — ${g.valid ? `<span class="c-bat">${esc(g.detail || "supporter")}</span>` : `<span style="color:var(--danger)">${esc(g.detail || "not a qualifying sponsor")}</span>`}
         <div class="muted small">${g.kind === "lifetime" ? "Lifetime unlock." : `Checked ${g.checked ? new Date(g.checked * 1000).toLocaleString() : "never"}; re-checked twice a day.`}</div></div>

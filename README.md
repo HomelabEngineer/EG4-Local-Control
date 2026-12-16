@@ -48,9 +48,9 @@ and it works over your LAN without Home Assistant.
 * the solar production forecast;
 * device, battery-module and GridBOSS live data;
 * reading every setting, schedule and register, plus settings backups;
-* history import, device setup, the log and the installable app.
-* Local Accounts (MFA - Passkey and TOTP)
-* OIDC SSO
+* history import, device setup, the log and the installable app;
+* local accounts (MFA - passkey and TOTP);
+* OIDC SSO.
 
 **Supporter license (anything that changes equipment or acts on its own):**
 * Quick Charge, AC Charge Boost and Quick Discharge;
@@ -483,7 +483,9 @@ docker run -d --name eg4-local --restart unless-stopped --network host \
   ghcr.io/homelabengineer/eg4-local-control:latest
 ```
 
-**Unraid:** add `unraid-template.xml` as a user template. It points at the prebuilt image.
+**Unraid:** install **EG4 Local Control** from the **Apps** tab (Community Applications). The
+template lives in [eg4-local-control-unraid-ca](https://github.com/HomelabEngineer/eg4-local-control-unraid-ca);
+`unraid-template.xml` here is a copy for manual installs.
 
 **Updating:** run `docker compose pull && docker compose up -d` (or pull the image again and
 recreate the container). Your settings and history in `/data` are kept.
@@ -524,10 +526,6 @@ scrypt-hashed passwords) in `/data/users.json`, both with mode 600.
 * **Scaling is confirmed only where it was verified.** Settings marked **raw** are written
   exactly as you type them, with a hint about the likely unit. Confirmed values (kW, V, %, A)
   are converted for you.
-* **Untested against real FlexBOSS/GridBOSS hardware by me.** It was built and tested
-  against the bundled Modbus simulator, with the register maps from
-  [pylxpweb](https://github.com/joyfulhouse/pylxpweb) (live-verified on FlexBOSS21, 18kPV
-  and GridBOSS). Take a **Backup settings** snapshot before experimenting.
 
 ## Credits
 

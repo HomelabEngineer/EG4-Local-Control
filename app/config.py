@@ -183,6 +183,7 @@ class AppConfig(BaseModel):
     license_key: str = ""  # supporter license (Setup → License)
     github_token: str = ""  # "Sign in with GitHub" sponsor unlock (read:user)
     github_entitlement: dict = {}  # cached result of the last sponsorship check
+    github_auth: dict = {}  # refresh token + expiry for expiring GitHub tokens
     api_token: str = ""  # Bearer token for evcc / scripts when a web password is set
     poll_interval: int = 10
     web_password: str = ""  # legacy shared password; migrated to an "admin" user on start

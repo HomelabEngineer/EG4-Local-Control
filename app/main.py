@@ -126,13 +126,38 @@ def _pro() -> bool:
     return S.lic.valid or ghs.still_valid(S.cfg.github_entitlement)
 
 
+_GH_LOCK = asyncio.Lock()
+
+
+async def _github_token(force: bool = False) -> str:
+    """Current GitHub access token, refreshed first when it has expired (or is about to)."""
+    auth = S.cfg.github_auth or {}
+    if not auth.get("refresh") or (not force and time.time() < auth.get("expires", 0) - 600):
+        return S.cfg.github_token
+    async with _GH_LOCK:  # refresh tokens are single-use: never refresh twice at once
+        auth = S.cfg.github_auth or {}
+        if not force and time.time() < auth.get("expires", 0) - 600:
+            return S.cfg.github_token  # another task refreshed while we waited
+        r = await ghs.refresh_token(auth["refresh"])
+        await _save_part(github_token=r["token"], github_auth=r["auth"])
+        _LOGGER.info("GitHub sign-in renewed")
+        return r["token"]
+
+
 async def _github_recheck() -> None:
     if not S.cfg.github_token:
         return
+    prev = S.cfg.github_entitlement
     try:
-        rec = await ghs.evaluate(S.cfg.github_token, S.cfg.github_entitlement)
+        try:
+            rec = await ghs.evaluate(await _github_token(), prev)
+        except PermissionError:
+            if not (S.cfg.github_auth or {}).get("refresh"):
+                raise
+            rec = await ghs.evaluate(await _github_token(force=True), prev)  # expired early: refresh, retry
     except PermissionError as err:
-        rec = {**S.cfg.github_entitlement, "valid": False, "detail": str(err), "checked": time.time()}
+        _LOGGER.warning("GitHub sponsorship check: %s", err)
+        rec = ghs.signed_out_record(prev, str(err))
     except Exception as err:  # noqa: BLE001 - offline: keep the cached result (grace period)
         _LOGGER.info("GitHub sponsorship check failed, using cached result: %s", err)
         return
@@ -277,8 +302,8 @@ async def lifespan(app: FastAPI):
     S.cfg = load_config()
     S.users = A.UserStore(DATA_DIR / "users.json")
     S.throttle = A.Throttle(5)  # per username + IP
-    S.throttle_ip = A.Throttle(30)
-    S.mfa_fails = {}  # per IP (everyone may share a reverse proxy's IP)
+    S.throttle_ip = A.Throttle(30)  # per IP (everyone may share a reverse proxy's IP)
+    S.mfa_fails = {}
     if S.cfg.web_password and not S.users.active:  # old single shared password → an "admin" user
         u = S.users.create("admin", "admin")
         u["pw"] = A.hash_password(S.cfg.web_password)  # keep the old password even if it's short
@@ -1343,6 +1368,7 @@ async def get_config():
     c["web_password"] = MASK if c["web_password"] else ""
     c.pop("license_key", None)
     c.pop("github_token", None)
+    c.pop("github_auth", None)
     c.pop("auth", None)  # managed under /api/auth/settings
     return c
 
@@ -1364,6 +1390,7 @@ async def put_config(body: dict = Body(...)):
     body["license_key"] = cur["license_key"]
     body["github_token"] = cur["github_token"]
     body["github_entitlement"] = cur["github_entitlement"]
+    body["github_auth"] = cur["github_auth"]
     body["auth"] = cur["auth"]
     body["web_password"] = ""
     if not _pro():
@@ -1462,6 +1489,8 @@ def _license_status() -> dict:
             "github": {"configured": bool(ghs.CLIENT_ID), "signed_in": bool(S.cfg.github_token),
                        "login": gh.get("login", ""), "kind": gh.get("kind", ""), "valid": ghs.still_valid(gh),
                        "detail": gh.get("detail", ""), "checked": gh.get("checked"),
+                       "needs_signin": bool(gh.get("needs_signin")), "last_ok": gh.get("last_ok"),
+                       "grace_days": ghs.OFFLINE_GRACE_DAYS,
                        "min_monthly": ghs.MIN_MONTHLY_USD, "lifetime": ghs.LIFETIME_USD,
                        "sponsorable": ghs.SPONSORABLE}}
 
@@ -1483,7 +1512,7 @@ async def github_poll(body: dict = Body(...)):
     if r.get("pending"):
         return r
     rec = await _guard(ghs.evaluate(r["token"], {}))
-    await _save_part(github_token=r["token"], github_entitlement=rec)
+    await _save_part(github_token=r["token"], github_auth=r.get("auth") or {}, github_entitlement=rec)
     S.lic_checked = 0
     _LOGGER.info("GitHub sign-in as %s: %s", rec.get("login"), rec.get("detail"))
     return {"done": True, **_license_status()}
@@ -1498,7 +1527,7 @@ async def github_recheck():
 
 @app.delete("/api/license/github")
 async def github_signout():
-    await _save_part(github_token="", github_entitlement={})
+    await _save_part(github_token="", github_auth={}, github_entitlement={})
     S.lic_checked = 0
     return _license_status()
 

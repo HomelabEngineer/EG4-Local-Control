@@ -1,14 +1,57 @@
-<?xml version="1.0"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Container version="2">
-  <Name>eg4-local</Name>
+  <Name>EG4-Local-Control</Name>
   <Repository>ghcr.io/homelabengineer/eg4-local-control:latest</Repository>
-  <Registry>https://github.com/HomelabEngineer/eg4-local-control/pkgs/container/eg4-local-control</Registry>
+  <Registry>https://github.com/users/HomelabEngineer/packages/container/package/eg4-local-control</Registry>
   <Network>host</Network>
+  <MyIP/>
+  <Shell>bash</Shell>
   <Privileged>false</Privileged>
-  <Overview>Local web UI to monitor and control EG4 FlexBOSS inverters and GridBOSS over the LAN (dongle TCP 8000 incl. encrypted V3 dongles, Modbus TCP or USB-RS485). Replaces the EG4 Monitor portal; the cloud is only used for firmware updates.</Overview>
-  <Category>Tools: HomeAutomation:</Category>
-  <WebUI>http://[IP]:8080/</WebUI>
-  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/eg4-local" Mode="rw" Description="Config, history and boost state" Type="Path" Display="always" Required="true">/mnt/user/appdata/eg4-local</Config>
-  <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="Time zone" Type="Variable" Display="always" Required="false">America/New_York</Config>
-  <Config Name="Initial admin password" Target="WEB_PASSWORD" Default="" Mode="" Description="Optional: creates user 'admin' with this password on first start. Manage users and single sign-on under Setup." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Support>https://github.com/HomelabEngineer/EG4-Local-Control/issues</Support>
+  <Project>https://github.com/HomelabEngineer/EG4-Local-Control</Project>
+  <ReadMe>https://github.com/HomelabEngineer/EG4-Local-Control#readme</ReadMe>
+  <Overview>Local control for EG4 FlexBOSS inverters and the GridBOSS, replacing the EG4 Monitor cloud portal. Monitor live power flow, solar, battery, grid and generator; change every inverter setting; charge the batteries fast from the grid; manage GridBOSS smart ports and the generator; and run Storm Mode, automations, alerts, MQTT and evcc integration. Talks to the inverters over your LAN through the Wi-Fi dongle (TCP 8000, including encrypted V3 dongles), Modbus TCP or a USB-RS485 adapter. Includes users with roles, single sign-on (Authentik, Keycloak and other OpenID Connect providers) and two-factor sign-in. Monitoring, charts and the solar forecast are free; controls and automations need a GitHub Sponsors supporter unlock.</Overview>
+  <Description><![CDATA[Local control for EG4 FlexBOSS inverters and the GridBOSS, replacing the EG4 Monitor cloud portal.
+
+**Monitoring (free):** live power-flow diagram, battery, solar, grid, home load and generator, per-inverter and GridBOSS smart-port details, charts with years of history (including import from Solar Assistant), and a solar production forecast for your array.
+
+**Control (supporter unlock):** every inverter setting and schedule, fast grid charging, GridBOSS ports and generator start, Fast Zero Export, inverter restart, Storm Mode with weather alerts for your ZIP code, automations, alerts by webhook, e-mail or Gotify, MQTT, evcc integration and firmware updates.
+
+**Access:** users with viewer, operator and admin roles, single sign-on with Authentik and other OpenID Connect providers, two-factor sign-in with authenticator apps or passkeys, and an installable web app for phones and wall tablets.
+
+**First start:** open the WebUI, go to Setup, then use Scan network or Add device for each inverter and the GridBOSS. Turn on Simulator in Setup to explore without hardware.
+
+**Networking:** host networking is the default, so the network scan sees your LAN, and the app listens on port 8080. If something else on your server already uses 8080, switch Network Type to Bridge and map the WebUI port to a free host port. In Bridge mode, type your LAN subnet when scanning for devices.]]></Description>
+  <Category>HomeAutomation: Tools:Utilities</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/HomelabEngineer/eg4-local-control-unraid-ca/main/templates/eg4-local-control.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/HomelabEngineer/eg4-local-control-unraid-ca/main/images/maskable-512.png</Icon>
+  <ExtraParams/>
+  <PostArgs/>
+  <CPUset/>
+  <DonateText>Monitoring is free. Sponsoring unlocks controls, automations, Storm Mode, MQTT/evcc and firmware tools.</DonateText>
+  <DonateLink>https://github.com/sponsors/HomelabEngineer</DonateLink>
+  <Requires>EG4 FlexBOSS inverters and/or a GridBOSS reachable on your network through their Wi-Fi dongles (TCP port 8000), a Modbus TCP gateway, or a USB-RS485 adapter passed through to the container.</Requires>
+  <Changes>
+### 1.2.2 (2026-12-16)
+- Fixed the daily "GitHub sign-in expired" message for sponsors: the sign-in now renews itself.
+- A rejected GitHub sign-in no longer locks features right away (lifetime stays unlocked, monthly keeps a 7-day grace period).
+### 1.2.1 (2026-12-15)
+- Two-factor sign-in for local accounts: authenticator apps (QR code or manual key), passkeys and recovery codes.
+- Sign in with a passkey, no password needed.
+- Admins can require two-factor for admins or everyone, choose whether single sign-on users are also asked, and reset a user's two-factor.
+
+### 1.2.0
+- Users with viewer, operator and admin roles.
+- Single sign-on with OpenID Connect (Authentik, Keycloak, Authelia, Pocket ID and others).
+- Inverter restart and device reconnect under Controls.
+  </Changes>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/eg4-local-control" Mode="rw" Description="Settings, users, history database and state. Back this folder up." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/eg4-local-control</Config>
+  <Config Name="WebUI port" Target="8080" Default="8080" Mode="tcp" Description="Only used with Bridge networking: the host port for the web UI. With Host networking (default) the app always listens on 8080." Type="Port" Display="advanced" Required="false" Mask="false">8080</Config>
+  <Config Name="Time zone" Target="TZ" Default="America/New_York" Mode="" Description="Your time zone, used for schedules, charts and daily totals. Example: America/Chicago" Type="Variable" Display="always" Required="true" Mask="false">America/New_York</Config>
+  <Config Name="Initial admin password" Target="WEB_PASSWORD" Default="" Mode="" Description="Optional. On first start, creates the user 'admin' with this password so sign-in is required right away. Leave empty to create accounts later under Setup → Users." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="RS485 adapter" Target="" Default="" Mode="" Description="Optional. Only for the USB-RS485 connection type, for example /dev/ttyUSB0. Leave empty when using the Wi-Fi dongle or Modbus TCP." Type="Device" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Log level" Target="LOG_LEVEL" Default="INFO" Mode="" Description="INFO for normal use, DEBUG when troubleshooting a connection." Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
+  <Config Name="Simulator" Target="SIMULATOR" Default="" Mode="" Description="Set to 1 to start with simulated inverters and a GridBOSS, so you can try the app without hardware. Can also be turned on and off in Setup." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Emergency: disable sign-in" Target="AUTH_DISABLED" Default="" Mode="" Description="Only if you're locked out: set to 1, restart, fix your account under Setup → Users, then clear this and restart. While set, anyone who can reach the app has full admin access." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
 </Container>
