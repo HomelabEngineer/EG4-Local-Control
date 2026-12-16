@@ -13,7 +13,8 @@ services:
       # GitHub OAuth App Client ID (Device Flow enabled) for "Sign in with GitHub":
       - GITHUB_CLIENT_ID=
 
-      # - WEB_PASSWORD=change-me      # optional login for the web UI
+      # - WEB_PASSWORD=change-me      # optional: creates user "admin" with this password on first start
+      # - AUTH_DISABLED=1             # emergency only: turns sign-in off if you're locked out
       # - SIMULATOR=1                 # demo devices, no hardware needed
     volumes:
       - ./data:/data

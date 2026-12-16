@@ -1,0 +1,46 @@
+# Changelog
+
+## 1.2.1 — 2026-12-15
+
+### Added
+- **Two-factor sign-in for local accounts.**
+  - Authenticator apps (TOTP): QR code or manual key; codes can't be reused.
+  - Passkeys: Face ID, Touch ID, Windows Hello, phones, security keys.
+  - 10 one-time recovery codes.
+- **Sign in with a passkey** on the login page, with no password needed. The passkey's PIN or
+  biometrics count as the second factor.
+- **Sign-in security settings** for admins:
+  - Require two-factor for nobody, admins or everyone, plus a per-user requirement.
+  - Choose whether single sign-on users are also asked for two-factor here.
+- Users who must use two-factor are walked through setup at their next sign-in. Until they
+  finish, the session can only do two-factor setup.
+- Admins can reset a user's two-factor. There's also a command-line reset:
+  `python -m app.auth reset-mfa <user>`.
+- Two-factor column in the Users list.
+
+### Changed
+- Sign-in, roles and security settings now sit in their own **Sign-in security** card under
+  Setup. The Single sign-on card now holds only the provider settings.
+- On desktop, the header stays on one row; the tab list scrolls instead of wrapping.
+- Docker image is labelled with its version.
+
+## 1.2.0
+
+### Added
+- Users with **viewer / operator / admin** roles, enforced on every API call.
+- **Single sign-on** with OpenID Connect (Authentik, Keycloak, Authelia, Pocket ID, Zitadel,
+  Entra ID, Google and others).
+  - Authorization code flow with PKCE.
+  - ID token checks: signature, issuer, audience, expiry, nonce.
+  - Users can be created on first sign-in, with roles taken from groups.
+  - Optional automatic redirect to the provider and single logout.
+- Login page, account menu, change password, sign out on all devices.
+- Break-glass recovery: `AUTH_DISABLED=1`, or `python -m app.auth reset-password <user>`.
+- Inverter **Restart** (register 11 bit 7) and **Reconnect** for every device, under Controls.
+- Prebuilt image at `ghcr.io/homelabengineer/eg4-local-control:latest`.
+
+### Changed
+- The old single web password is migrated to a user named `admin` with the same password.
+- `/docs` and `/openapi.json` are admin-only once sign-in is on.
+- Wrong-password lockout applies per username and address, so one person can't lock out a
+  whole household behind a reverse proxy.

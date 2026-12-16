@@ -10,5 +10,5 @@
   <WebUI>http://[IP]:8080/</WebUI>
   <Config Name="Data" Target="/data" Default="/mnt/user/appdata/eg4-local" Mode="rw" Description="Config, history and boost state" Type="Path" Display="always" Required="true">/mnt/user/appdata/eg4-local</Config>
   <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="Time zone" Type="Variable" Display="always" Required="false">America/New_York</Config>
-  <Config Name="Web password" Target="WEB_PASSWORD" Default="" Mode="" Description="Optional UI password (can also be set in Setup)" Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Initial admin password" Target="WEB_PASSWORD" Default="" Mode="" Description="Optional: creates user 'admin' with this password on first start. Manage users and single sign-on under Setup." Type="Variable" Display="always" Required="false" Mask="true"></Config>
 </Container>

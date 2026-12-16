@@ -141,6 +141,35 @@ DEFAULT_DASHBOARD = [
 ]
 
 
+class OIDCConfig(BaseModel):
+    enabled: bool = False
+    name: str = "Authentik"  # shown on the button: "Sign in with <name>"
+    issuer: str = ""  # e.g. https://auth.example.com/application/o/eg4-local/
+    client_id: str = ""
+    client_secret: str = ""
+    scopes: str = "openid profile email"
+    base_url: str = ""  # public URL of this app if behind a proxy; empty = from the request
+    auto_create: bool = True  # create a user on first SSO sign-in
+    link_by_email: bool = False  # attach SSO to an existing user with the same verified e-mail
+    default_role: str = "viewer"  # role for users not in a mapped group ("none" = refuse them)
+    groups_claim: str = "groups"
+    admin_groups: list[str] = []
+    operator_groups: list[str] = []
+    viewer_groups: list[str] = []
+    sync_role: bool = True  # update the role from groups at every sign-in
+    auto_redirect: bool = False  # login page goes straight to SSO
+    single_logout: bool = False  # signing out here also ends the provider session
+
+
+class AuthConfig(BaseModel):
+    local_login: bool = True  # allow username + password sign-in
+    session_days: int = 30
+    api_token_role: str = "operator"  # role granted to the API token (evcc, scripts)
+    mfa_policy: str = "off"  # two-factor for local sign-ins: off | admins | all
+    mfa_sso: bool = False  # also ask for two-factor after SSO (leave off when the provider does it)
+    oidc: OIDCConfig = OIDCConfig()
+
+
 class AppConfig(BaseModel):
     devices: list[DeviceConfig] = []
     cloud: CloudConfig = CloudConfig()
@@ -156,7 +185,8 @@ class AppConfig(BaseModel):
     github_entitlement: dict = {}  # cached result of the last sponsorship check
     api_token: str = ""  # Bearer token for evcc / scripts when a web password is set
     poll_interval: int = 10
-    web_password: str = ""
+    web_password: str = ""  # legacy shared password; migrated to an "admin" user on start
+    auth: AuthConfig = AuthConfig()
     secret: str = Field(default_factory=lambda: secrets.token_hex(16))
     simulator: bool = False
     history_days: int = 3650  # imported history is kept as long as this
