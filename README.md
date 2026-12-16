@@ -49,6 +49,8 @@ and it works over your LAN without Home Assistant.
 * device, battery-module and GridBOSS live data;
 * reading every setting, schedule and register, plus settings backups;
 * history import, device setup, the log and the installable app.
+* Local Accounts (MFA - Passkey and TOTP)
+* OIDC SSO
 
 **Supporter license (anything that changes equipment or acts on its own):**
 * Quick Charge, AC Charge Boost and Quick Discharge;
