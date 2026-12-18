@@ -1,7 +1,6 @@
 # EG4 Local Control
 
 ![EG4 Local Control overview: live power flow, devices, GridBOSS smart ports and 24-hour chart](docs/screenshot.png)
-(Solar Forecast not shown, some UI improvements are planned)
 
 A self-hosted Docker container with a web UI. It replaces the EG4 Monitor portal for
 FlexBOSS / GridBOSS systems (and other EG4 / Luxpower hybrids such as 18kPV, 12kPV, XP),
@@ -283,6 +282,28 @@ The generator must be wired to the GridBOSS start contacts with remote/auto star
 **Automations** can start or stop it too: use target "GridBOSS". There are templates for
 "Outage: start generator below 30%" and "stop at 85% or when the grid returns".
 
+## Overview tiles: text or gauges
+
+The tiles at the top of the Overview (battery, solar, grid, home load, generator) can show plain
+numbers or **arc gauges**. Pick the default for everyone under **Setup → Overview tiles**, or for
+just one device (such as a wall tablet) under **Overview → Customize → Top tiles on this device**.
+
+The gauges are scaled to your system:
+
+| Gauge | Full scale |
+|---|---|
+| Solar | Total array size from the solar forecast settings, capped by its AC limit. Until you enter it, about 10 kW per inverter. |
+| Battery | The inverters' BMS charge/discharge current limits × battery voltage. |
+| Grid, Home load | Your grid service size: amps × voltage. Default 200 A at 240 V = 48 kW. |
+| Generator | Generator size, if you enter one. |
+
+The **Battery SOC** tile also shows how fast the battery is filling or emptying in % per hour,
+and the time until it's full or reaches the level where discharging stops. Both are worked out
+from the battery power and the battery size. The size is read from the BMS (amp-hours × 51.2 V);
+enter it under Setup → Overview tiles if that's wrong. For example, if your inverters share one
+battery bank and it gets counted twice. Set **Discharge stops at** to match your inverter's
+discharge cut-off SOC (default 20%).
+
 ## Restart & reconnect
 
 Under **Controls → Restart & reconnect**:
@@ -526,6 +547,10 @@ scrypt-hashed passwords) in `/data/users.json`, both with mode 600.
 * **Scaling is confirmed only where it was verified.** Settings marked **raw** are written
   exactly as you type them, with a hint about the likely unit. Confirmed values (kW, V, %, A)
   are converted for you.
+* **Untested against real FlexBOSS/GridBOSS hardware by me.** It was built and tested
+  against the bundled Modbus simulator, with the register maps from
+  [pylxpweb](https://github.com/joyfulhouse/pylxpweb) (live-verified on FlexBOSS21, 18kPV
+  and GridBOSS). Take a **Backup settings** snapshot before experimenting.
 
 ## Credits
 

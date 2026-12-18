@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.3.0 — 2026-12-18
+
+### Added
+- **Arc gauges for the Overview's top tiles.** Choose plain text (as before) or text with arc
+  gauges. Admins set the default under **Setup → Overview tiles**; each device can pick its
+  own under **Overview → Customize** (handy for a wall tablet).
+- Gauges are scaled to your system:
+  - **Solar:** the array sizes from the solar forecast, capped by its AC limit.
+  - **Battery:** the inverters' BMS current limits.
+  - **Grid and home load:** your grid service size. The default is 200 A at 240 V = 48 kW.
+  - **Generator:** an optional generator size.
+- **Charge rate on the Battery SOC tile:** how fast the battery is filling or emptying in % per
+  hour (for example +9.1%/h), and the time until full or until it reaches the level where
+  discharging stops (for example "full in 3h 35m" or "20% in 6h 10m"). The battery size comes
+  from the BMS (amp-hours × 51.2 V) or can be entered under Setup → Overview tiles, along with
+  the discharge stop level (default 20%).
+
+### Fixed
+- Added a test that loads all UI scripts together, to catch duplicate names that would stop
+  the page from loading.
+
 ## 1.2.2 — 2026-12-16
 
 ### Fixed

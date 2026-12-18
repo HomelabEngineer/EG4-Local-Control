@@ -245,7 +245,23 @@ PAGES.overview = (el) => {
     $("[data-addw]", wg)?.addEventListener("click", () => { const t = $("[data-new]", wg).value; layout.push({ type: t, hours: 24 }); save(); drawAll(); });
     $("[data-reset]", wg)?.addEventListener("click", async () => { layout = [{ type: "forecast" }, { type: "power", hours: 24 }, { type: "battery", hours: 24 }, { type: "soc", hours: 48 }]; await save(); drawAll(); });
   };
-  $("[data-cust]", el).onclick = () => { editing = !editing; $("[data-cust]", el).textContent = editing ? "Done" : "Customize"; drawAll(); };
+  const tilesBar = () => {
+    $("[data-tilebar]", el)?.remove();
+    if (!editing) return;
+    let mine = "";
+    try { mine = localStorage.getItem("eg4l.tiles") || ""; } catch { /* private mode */ }
+    const def = (S?.scales?.style || "text") === "gauge" ? "gauges" : "text";
+    $("[data-top]", el).insertAdjacentHTML("beforebegin", `<div class="card tight row" data-tilebar style="margin-bottom:12px;gap:10px;flex-wrap:wrap">
+      <b>Top tiles on this device:</b>
+      <select data-tsel><option value="" ${!mine ? "selected" : ""}>Default (${def})</option><option value="text" ${mine === "text" ? "selected" : ""}>Text</option><option value="gauge" ${mine === "gauge" ? "selected" : ""}>Text with arc gauges</option></select>
+      <span class="small muted">Scales and the default are under Setup → Overview tiles.</span></div>`);
+    $("[data-tsel]", el).onchange = (e) => {
+      try { e.target.value ? localStorage.setItem("eg4l.tiles", e.target.value) : localStorage.removeItem("eg4l.tiles"); } catch { /* private mode */ }
+      top?.update?.();
+      tilesBar();
+    };
+  };
+  $("[data-cust]", el).onclick = () => { editing = !editing; $("[data-cust]", el).textContent = editing ? "Done" : "Customize"; drawAll(); tilesBar(); };
   api("/api/dashboard").then((l) => { layout = l; drawAll(); });
   let n = 0;
   return {

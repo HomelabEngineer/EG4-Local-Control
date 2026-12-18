@@ -31,9 +31,13 @@
   <CPUset/>
   <DonateText>Monitoring is free. Sponsoring unlocks controls, automations, Storm Mode, MQTT/evcc and firmware tools.</DonateText>
   <DonateLink>https://github.com/sponsors/HomelabEngineer</DonateLink>
-  <Requires>EG4 FlexBOSS inverters and/or a GridBOSS reachable on your network through their Wi-Fi dongles (TCP port 8000), a Modbus TCP gateway, or a USB-RS485 adapter passed through to the container.</Requires>
+  <Requires>EG4 FlexBOSS inverters and/or a GridBOSS reachable on your network through their Wi-Fi dongles (TCP port 8000), a Modbus TCP gateway, or a USB-RS485 adapter (add it as a Device in the container settings).</Requires>
   <Changes>
+### 1.3.0 (2026-12-18)
+- Overview tiles can show arc gauges, scaled to your solar array, battery and grid service size (Setup, Overview tiles).
+- The Battery SOC tile shows the charge or discharge rate in % per hour and the time until full or until discharging stops.
 ### 1.2.2 (2026-12-16)
+- Template: removed the empty RS485 device field, which made the container fail to start with "bad format for path". USB-RS485 users add the device by hand (see the README).
 - Fixed the daily "GitHub sign-in expired" message for sponsors: the sign-in now renews itself.
 - A rejected GitHub sign-in no longer locks features right away (lifetime stays unlocked, monthly keeps a 7-day grace period).
 ### 1.2.1 (2026-12-15)
@@ -50,7 +54,6 @@
   <Config Name="WebUI port" Target="8080" Default="8080" Mode="tcp" Description="Only used with Bridge networking: the host port for the web UI. With Host networking (default) the app always listens on 8080." Type="Port" Display="advanced" Required="false" Mask="false">8080</Config>
   <Config Name="Time zone" Target="TZ" Default="America/New_York" Mode="" Description="Your time zone, used for schedules, charts and daily totals. Example: America/Chicago" Type="Variable" Display="always" Required="true" Mask="false">America/New_York</Config>
   <Config Name="Initial admin password" Target="WEB_PASSWORD" Default="" Mode="" Description="Optional. On first start, creates the user 'admin' with this password so sign-in is required right away. Leave empty to create accounts later under Setup → Users." Type="Variable" Display="always" Required="false" Mask="true"></Config>
-  <Config Name="RS485 adapter" Target="" Default="" Mode="" Description="Optional. Only for the USB-RS485 connection type, for example /dev/ttyUSB0. Leave empty when using the Wi-Fi dongle or Modbus TCP." Type="Device" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Log level" Target="LOG_LEVEL" Default="INFO" Mode="" Description="INFO for normal use, DEBUG when troubleshooting a connection." Type="Variable" Display="advanced" Required="false" Mask="false">INFO</Config>
   <Config Name="Simulator" Target="SIMULATOR" Default="" Mode="" Description="Set to 1 to start with simulated inverters and a GridBOSS, so you can try the app without hardware. Can also be turned on and off in Setup." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="Emergency: disable sign-in" Target="AUTH_DISABLED" Default="" Mode="" Description="Only if you're locked out: set to 1, restart, fix your account under Setup → Users, then clear this and restart. While set, anyone who can reach the app has full admin access." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
