@@ -133,6 +133,15 @@ class SolarConfig(BaseModel):
     auto_calibrate: bool = True
 
 
+class TilesConfig(BaseModel):
+    style: str = "text"  # overview top tiles: "text" or "gauge" (each browser can override)
+    grid_amps: int = 200  # main service size; 200 A at 240 V = 48 kW
+    grid_volts: int = 240
+    generator_kw: float = 0.0  # generator rating (0 = not set)
+    battery_kwh: float = 0.0  # usable battery size (0 = from the BMS: Ah x 51.2 V)
+    battery_reserve: int = 20  # SOC where discharging stops, for "time left" estimates
+
+
 DEFAULT_DASHBOARD = [
     {"type": "forecast"},
     {"type": "power", "hours": 24},
@@ -180,6 +189,7 @@ class AppConfig(BaseModel):
     storm: StormConfig = StormConfig()
     solar: SolarConfig = SolarConfig()
     dashboard: list[dict] = DEFAULT_DASHBOARD
+    tiles: TilesConfig = TilesConfig()
     license_key: str = ""  # supporter license (Setup → License)
     github_token: str = ""  # "Sign in with GitHub" sponsor unlock (read:user)
     github_entitlement: dict = {}  # cached result of the last sponsorship check

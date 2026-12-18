@@ -1147,10 +1147,57 @@ async def _guard(coro):
 
 
 # ---------------------------------------------------------------------- state
+def _scales() -> dict:
+    """Full-scale values (watts) for the overview gauges, from the user's own equipment."""
+    t = S.cfg.tiles
+    grid_w = max(1, t.grid_amps or 200) * max(1, t.grid_volts or 240)
+    invs = [d for d in S.mgr.inverters() if d.snapshot]
+    # PV: the array sizes entered for the solar forecast (DC kWp), capped by the AC limit if set
+    kwp = sum(a.kwp or 0 for a in S.cfg.solar.arrays)
+    if kwp and S.cfg.solar.ac_limit_kw:
+        kwp = min(kwp, S.cfg.solar.ac_limit_kw)
+    pv_w, pv_src = (kwp * 1000, "forecast") if kwp > 0 else (max(1, len(invs)) * 10000, "estimate")
+    # battery: what the BMS allows (current limit x voltage), summed over inverters
+    bat_w, bms_ah = 0.0, 0.0
+    for d in invs:
+        bms_ah += (d.snapshot.get("battery") or {}).get("max_capacity") or 0
+        b = d.snapshot.get("battery") or {}
+        amps = max(b.get("bms_charge_current_limit") or 0, b.get("bms_discharge_current_limit") or 0)
+        volts = b.get("voltage") or d.snapshot.get("props", {}).get("battery_voltage") or 51.2
+        bat_w += amps * volts if amps else 12800  # FlexBOSS: about 250 A at 51.2 V
+    bms_kwh = round(bms_ah * 51.2 / 1000, 1)  # EG4 lithium packs: 51.2 V nominal
+    kwh, kwh_src = (t.battery_kwh, "setting") if t.battery_kwh > 0 else (bms_kwh, "bms")
+    return {"pv": round(pv_w), "pv_source": pv_src, "grid": grid_w, "load": grid_w,
+            "battery_kwh": kwh or None, "battery_kwh_source": kwh_src, "battery_kwh_bms": bms_kwh or None,
+            "battery_reserve": max(0, min(95, t.battery_reserve)),
+            "battery": round(bat_w) or 12800, "generator": round((t.generator_kw or 0) * 1000) or None,
+            "style": t.style if t.style in ("text", "gauge") else "text",
+            "grid_amps": t.grid_amps, "grid_volts": t.grid_volts}
+
+
+@app.put("/api/tiles")
+async def tiles_put(body: dict = Body(...)):
+    from .config import TilesConfig
+
+    if body.get("style") not in (None, "text", "gauge"):
+        raise HTTPException(400, "style must be text or gauge")
+    try:
+        t = TilesConfig.model_validate(S.cfg.tiles.model_dump() | {k: v for k, v in body.items() if v is not None})
+    except Exception as err:  # noqa: BLE001
+        raise HTTPException(400, str(err)) from err
+    if not 0 <= t.battery_kwh <= 2000 or not 0 <= t.battery_reserve <= 95:
+        raise HTTPException(400, "Battery size must be 0-2000 kWh and the reserve 0-95 %.")
+    if not 30 <= t.grid_amps <= 2000 or t.grid_volts not in (120, 208, 220, 230, 240, 277, 400, 480):
+        raise HTTPException(400, "Check the service size: 30-2000 A at a standard voltage such as 240 V.")
+    await _save_part(tiles=t)
+    return _scales()
+
+
 @app.get("/api/state")
 async def state():
     return {
         "system": S.mgr.system(),
+        "scales": _scales(),
         "devices": [d.public() | {"snapshot": d.snapshot} for d in S.mgr.devs.values()],
         "cloud": {"enabled": S.cloud.enabled, "error": S.cloud.error},
         "simulator": S.cfg.simulator,
