@@ -211,3 +211,21 @@ body.notadmin input[data-rv] { pointer-events: none; opacity: .55; }
   header .brand, header #conn, header .me-btn { flex: none; }
 }
 @media (min-width: 761px) and (max-width: 1180px) { header .brand-text { display: none; } }
+
+/* overview gauge tiles */
+.ov-kpi.gauges { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.gauge-tile { text-align: center; padding: 10px 10px 12px; }
+.gauge-tile .gauge { width: 100%; max-width: 150px; display: block; margin: 0 auto -10px; }
+.gauge-tile .label { margin-top: 0; }
+.gauge-tile .sub { font-size: 11px; margin-top: 2px; }
+.gauge .g-track { fill: none; stroke: var(--line); stroke-width: 9; stroke-linecap: round; }
+.gauge .g-val { fill: none; stroke-width: 9; stroke-linecap: round; transition: d .6s ease; }
+.gauge .g-num { fill: var(--text); font-size: 16px; font-weight: 700; text-anchor: middle; font-variant-numeric: tabular-nums; }
+.gauge .g-sub { fill: var(--muted); font-size: 8.5px; text-anchor: middle; }
+@media (max-width: 760px) {
+  .ov-kpi.gauges { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .ov-kpi.gauges > .gauge-tile:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .ov-kpi.gauges > .gauge-tile:last-child:nth-child(odd) .gauge { max-width: 170px; }
+}
+.kpi .rate { font-size: 13px; font-weight: 600; vertical-align: middle; margin-left: 4px; }
+.kpi .rate.up { color: var(--bat); } .kpi .rate.down { color: var(--warn); }

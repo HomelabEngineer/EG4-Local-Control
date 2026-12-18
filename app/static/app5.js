@@ -47,6 +47,11 @@ PAGES.setup = (el, parts) => {
   usersCard($("[data-users]", box));
   securityCard($("[data-sec]", box));
   ssoCard($("[data-sso]", box));
+  const tc = document.createElement("div");
+  tc.className = "card";
+  tc.style.marginTop = "14px";
+  el.appendChild(tc);
+  tilesCard(tc);
   return r;
 };
 
@@ -393,4 +398,46 @@ function securityCard(box) {
     };
   };
   api("/api/auth/settings").then(draw).catch((e) => (box.innerHTML = `<div class="muted">${esc(e.message)}</div>`));
+}
+
+// ------------------------------------------------------------------ Setup → Overview tiles
+function tilesCard(box) {
+  const sc = S?.scales || {};
+  box.innerHTML = `<h2>Overview tiles</h2>
+    <p class="small muted" style="margin-top:0">The tiles at the top of the Overview show plain numbers or arc gauges. This is the default for everyone; each device can choose its own under Overview → Customize. Gauges are scaled to your equipment:</p>
+    <div class="grid g2">
+      <div class="stack">
+        <label class="field">Default style<select data-st><option value="text" ${sc.style !== "gauge" ? "selected" : ""}>Text</option><option value="gauge" ${sc.style === "gauge" ? "selected" : ""}>Text with arc gauges</option></select></label>
+        <div class="row" style="gap:10px;align-items:flex-end">
+          <label class="field" style="flex:1">Grid service size (A)<input type="number" min="30" max="2000" step="10" data-amps value="${sc.grid_amps || 200}"></label>
+          <label class="field" style="flex:1">Voltage<select data-volts>${[240, 208, 120, 230, 400, 480].map((v) => `<option ${v === (sc.grid_volts || 240) ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        </div>
+        <p class="small muted" style="margin:0" data-gkw></p>
+        <div class="row" style="gap:10px;align-items:flex-end">
+          <label class="field" style="flex:1">Battery size (kWh)<input type="number" min="0" step="0.1" data-kwh value="${sc.battery_kwh_source === "setting" ? sc.battery_kwh : ""}" placeholder="${sc.battery_kwh_bms ? `${sc.battery_kwh_bms} (from BMS)` : "not known"}"></label>
+          <label class="field" style="flex:1">Discharge stops at (%)<input type="number" min="0" max="95" data-res value="${sc.battery_reserve ?? 20}"></label>
+        </div>
+        <p class="small muted" style="margin:0">Used for the %/hour rate and time left on the Battery SOC tile. Leave the size empty to use the BMS value (amp-hours × 51.2 V). If your inverters share one battery bank, check it isn't counted twice.</p>
+        <label class="field">Generator size (kW, optional)<input type="number" min="0" step="0.5" data-gen value="${S?.scales?.generator ? S.scales.generator / 1000 : ""}" placeholder="not set"></label>
+      </div>
+      <div class="stack small">
+        <div><b>Solar:</b> ${sc.pv_source === "forecast" ? `${scaleKW(sc.pv)} from the array sizes in the solar forecast.` : `about ${scaleKW(sc.pv || 0)} (estimated). Enter your array sizes under Charts → Solar forecast settings for an exact scale.`}</div>
+        <div><b>Battery:</b> ${scaleKW(sc.battery || 0)}, from the inverters' BMS current limits.</div>
+        <div><b>Battery size:</b> ${sc.battery_kwh ? `${N(sc.battery_kwh, 1)} kWh (${sc.battery_kwh_source === "setting" ? "entered here" : "from the BMS"})` : "unknown"}.</div>
+        <div><b>Grid and home load:</b> your grid service size.</div>
+      </div>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="primary" data-save>Save</button></div>`;
+  const kwLine = () => { $("[data-gkw]", box).textContent = `= ${N(($("[data-amps]", box).value * $("[data-volts]", box).value) / 1000, 1)} kW (200 A at 240 V = 48 kW)`; };
+  $("[data-amps]", box).oninput = kwLine;
+  $("[data-volts]", box).onchange = kwLine;
+  kwLine();
+  $("[data-save]", box).onclick = async () => {
+    try {
+      S.scales = await run(() => api("/api/tiles", { method: "PUT", body: { style: $("[data-st]", box).value,
+        grid_amps: Number($("[data-amps]", box).value) || 200, grid_volts: Number($("[data-volts]", box).value) || 240,
+        generator_kw: Number($("[data-gen]", box).value) || 0, battery_kwh: Number($("[data-kwh]", box).value) || 0,
+        battery_reserve: $("[data-res]", box).value === "" ? 20 : Number($("[data-res]", box).value) } }), "Saved");
+    } catch { /* toasted */ }
+  };
 }
