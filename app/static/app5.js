@@ -415,15 +415,18 @@ function tilesCard(box) {
         <p class="small muted" style="margin:0" data-gkw></p>
         <div class="row" style="gap:10px;align-items:flex-end">
           <label class="field" style="flex:1">Battery size (kWh)<input type="number" min="0" step="0.1" data-kwh value="${sc.battery_kwh_source === "setting" ? sc.battery_kwh : ""}" placeholder="${sc.battery_kwh_bms ? `${sc.battery_kwh_bms} (from BMS)` : "not known"}"></label>
-          <label class="field" style="flex:1">Discharge stops at (%)<input type="number" min="0" max="95" data-res value="${sc.battery_reserve ?? 20}"></label>
+
         </div>
-        <p class="small muted" style="margin:0">Used for the %/hour rate and time left on the Battery SOC tile. Leave the size empty to use the BMS value (amp-hours × 51.2 V). If your inverters share one battery bank, check it isn't counted twice.</p>
+        <p class="small muted" style="margin:0">Used for the %/hour rate and time left on the Battery SOC tile. Leave it empty to use the BMS value (amp-hours × 51.2 V). If your inverters share one battery bank, check it isn't counted twice.</p>
         <label class="field">Generator size (kW, optional)<input type="number" min="0" step="0.5" data-gen value="${S?.scales?.generator ? S.scales.generator / 1000 : ""}" placeholder="not set"></label>
       </div>
       <div class="stack small">
         <div><b>Solar:</b> ${sc.pv_source === "forecast" ? `${scaleKW(sc.pv)} from the array sizes in the solar forecast.` : `about ${scaleKW(sc.pv || 0)} (estimated). Enter your array sizes under Charts → Solar forecast settings for an exact scale.`}</div>
         <div><b>Battery:</b> ${scaleKW(sc.battery || 0)}, from the inverters' BMS current limits.</div>
         <div><b>Battery size:</b> ${sc.battery_kwh ? `${N(sc.battery_kwh, 1)} kWh (${sc.battery_kwh_source === "setting" ? "entered here" : "from the BMS"})` : "unknown"}.</div>
+        <div><b>Charge and discharge limits</b> (read from your inverters, used for "full in" and "time left"):
+          ${sc.soc_limits && sc.soc_limits.ongrid_cutoff != null ? `stops discharging at <b>${sc.soc_limits.ongrid_cutoff}%</b> on grid${sc.soc_limits.offgrid_cutoff != null ? ` and <b>${sc.soc_limits.offgrid_cutoff}%</b> off grid` : ""}, charges to <b>${sc.battery_full}%</b>.` : `not read yet (inverters offline); using ${sc.battery_reserve}% until they are.`}
+          Change them under Controls or a device's Settings.</div>
         <div><b>Grid and home load:</b> your grid service size.</div>
       </div>
     </div>
@@ -436,8 +439,7 @@ function tilesCard(box) {
     try {
       S.scales = await run(() => api("/api/tiles", { method: "PUT", body: { style: $("[data-st]", box).value,
         grid_amps: Number($("[data-amps]", box).value) || 200, grid_volts: Number($("[data-volts]", box).value) || 240,
-        generator_kw: Number($("[data-gen]", box).value) || 0, battery_kwh: Number($("[data-kwh]", box).value) || 0,
-        battery_reserve: $("[data-res]", box).value === "" ? 20 : Number($("[data-res]", box).value) } }), "Saved");
+        generator_kw: Number($("[data-gen]", box).value) || 0, battery_kwh: Number($("[data-kwh]", box).value) || 0 } }), "Saved");
     } catch { /* toasted */ }
   };
 }

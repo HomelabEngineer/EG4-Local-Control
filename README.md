@@ -1,6 +1,6 @@
 # EG4 Local Control
 
-![EG4 Local Control overview: live power flow, devices, GridBOSS smart ports and 24-hour chart](docs/screenshot.png)
+![EG4 Local Control overview: gauge tiles with battery charge rate, live power flow, GridBOSS smart ports and the solar forecast for a 17.2 kW system in Austin, TX](docs/screenshot.png)
 
 A self-hosted Docker container with a web UI. It replaces the EG4 Monitor portal for
 FlexBOSS / GridBOSS systems (and other EG4 / Luxpower hybrids such as 18kPV, 12kPV, XP),
@@ -299,10 +299,29 @@ The gauges are scaled to your system:
 
 The **Battery SOC** tile also shows how fast the battery is filling or emptying in % per hour,
 and the time until it's full or reaches the level where discharging stops. Both are worked out
-from the battery power and the battery size. The size is read from the BMS (amp-hours × 51.2 V);
-enter it under Setup → Overview tiles if that's wrong. For example, if your inverters share one
-battery bank and it gets counted twice. Set **Discharge stops at** to match your inverter's
-discharge cut-off SOC (default 20%).
+from the battery power and the battery size:
+
+* **Battery size** is read from the BMS (amp-hours × 51.2 V). Enter it under Setup → Overview
+  tiles if that's wrong, for example if your inverters share one battery bank and it gets counted
+  twice.
+* **The limits** come from your inverters every 10 minutes, so there's nothing to enter:
+  * discharging stops at the on-grid end-of-discharge SOC, or the off-grid (EPS) cut-off while
+    the grid is down;
+  * charging stops at the system charge limit, shown as for example "90% in 1h 20m".
+
+### Arranging the Overview
+
+Everything on the Overview is a separate item you can move: each tile, the power-flow diagram,
+Devices, GridBOSS smart ports, Quick actions and every chart. Press **Customize layout**, then:
+
+* **Move:** drag an item by ⠿ with a mouse, or use ↑ ↓ and the position number (works on touch
+  screens).
+* **Size:** set panels and charts to ⅓, ½, ⅔ or full width, and tick **Tall** to make one two
+  rows high so smaller cards stack beside it. Tiles next to each other share their row evenly.
+* **Add and remove:** remove anything, add it back (charts can be added more than once), or reset
+  to the default.
+* **Layout: Shared with everyone / Just this device.** Give a phone or wall tablet its own
+  arrangement, saved in that browser. Viewer accounts always use "Just this device".
 
 ## Restart & reconnect
 

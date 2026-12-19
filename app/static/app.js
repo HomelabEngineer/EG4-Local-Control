@@ -347,43 +347,7 @@ function flowSvg(sys) {
 }
 
 const PAGES = {};
-PAGES.overview = (el) => {
-  const draw = () => {
-    if (!S) { el.innerHTML = `<div class="empty">Loading…</div>`; return; }
-    const sys = S.system;
-    if (!S.devices.length) {
-      el.innerHTML = `<div class="card empty"><h2>No devices yet</h2><p>Add your FlexBOSS inverters and GridBOSS under <a href="#/setup">Setup</a>, or turn on the simulator there to explore.</p></div>`;
-      return;
-    }
-    const sp = Object.entries(sys.smart_ports || {});
-    el.innerHTML = `
-      ${S.simulator ? `<div class="banner info">Simulator mode is on — simulated FlexBOSS21 ×2 + GridBOSS. Turn it off in Setup.</div>` : ""}
-      ${Object.keys(sys.boost || {}).length ? `<div class="banner warn">AC charge boost active: ${boostStatus("*")}</div>` : ""}
-      ${kpiRow(sys)}
-      <div class="grid g2 ov-main">
-        <div class="card ov-flow">${flowSvg(sys)}</div>
-        <div class="grid ov-right">
-          <div class="card">
-            <h2>Devices</h2>
-            <table>${S.devices.map((d) => `<tr>
-              <td><span class="status-dot ${d.status}"></span></td>
-              <td><a href="#/device/${d.id}">${esc(d.name)}</a><div class="muted small">${esc(d.info.model || d.kind)} · ${esc(d.serial)} · ${esc(d.transport)}</div></td>
-              <td class="num">${d.kind === "inverter" ? `${W(P(d, "pv_total_power"))} PV<br><span class="muted small">${N(P(d, "battery_soc"))}% · ${W(P(d, "battery_power"))}</span>` : `${W(P(d, "grid_power"))} grid<br><span class="muted small">${W(S.system.load)} home · ${W(P(d, "ups_power"))} backup</span>`}</td>
-              <td class="muted small">${d.status === "online" ? ago(d.last_ok) : esc(d.error || d.status)}</td></tr>`).join("")}</table>
-          </div>
-          ${sp.length ? `<div class="card"><h2>GridBOSS smart ports</h2><div class="grid g4">${sp.map(([p, w]) => {
-            const mode = gbs()[0]?.snapshot?.port_modes?.[p];
-            return `<div class="card tight"><div class="muted small">Port ${p} · ${["Unused", "Smart Load", "AC Couple"][mode] ?? "?"}</div><div style="font-size:18px;font-weight:650">${W(w)}</div></div>`;
-          }).join("")}</div></div>` : ""}
-          <div class="card"><h2>Quick actions</h2>
-            <div class="row"><a class="btn" href="#/controls">⚡ Charge from grid / all controls</a><a class="btn" href="#/charts">📈 Charts</a></div>
-          </div>
-        </div>
-      </div>`;
-  };
-  draw();
-  return { update: draw };
-};
+// Overview: see app6.js
 
 // ------------------------------------------------------------------ CONTROLS (system-wide)
 PAGES.controls = (el) => {
@@ -1013,39 +977,13 @@ function socRate(sys) {
   if (!kwh || soc == null) return null;
   if (Math.abs(bat) < 20) return { pct: 0, text: "idle", eta: "" };
   const pct = (bat / (kwh * 1000)) * 100;
-  const target = pct > 0 ? 100 : sc.battery_reserve ?? 20;
-  const left = pct > 0 ? 100 - soc : soc - target;
+  const full = sc.battery_full || 100;
+  const target = pct > 0 ? full : sc.battery_reserve ?? 20;
+  const left = pct > 0 ? full - soc : soc - target;
   const h = left > 0 ? left / Math.abs(pct) : 0;
   const dur = h >= 48 ? `${Math.round(h / 24)} days` : h >= 1 ? `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, "0")}m` : `${Math.max(1, Math.round(h * 60))} min`;
   return { pct, text: `${pct > 0 ? "+" : "−"}${N(Math.abs(pct), Math.abs(pct) < 10 ? 1 : 0)}%/h`,
-    eta: left <= 0 ? (pct > 0 ? "full" : `at ${target}%`) : pct > 0 ? `full in ${dur}` : `${target}% in ${dur}` };
-}
-
-function kpiRow(sys) {
-  const sc = S.scales || {};
-  const gen = (sys.generator || 0) > 20;
-  const rate = socRate(sys);
-  const genSub = `running${gbs()[0] ? ` · ${N(P(gbs()[0], "generator_voltage"))} V · ${N(P(gbs()[0], "generator_frequency"), 2)} Hz` : ""}`;
-  if (tileStyle() !== "gauge") {
-    return `<div class="grid g4 ov-kpi" style="margin-bottom:14px">
-        <div class="card kpi"><div class="label">Battery SOC</div><div class="val c-bat">${N(sys.soc)}%${rate && rate.pct ? ` <span class="rate ${rate.pct > 0 ? "up" : "down"}">${rate.text}</span>` : ""}</div><div class="bar" style="margin-top:8px"><i style="width:${sys.soc || 0}%"></i></div>${rate ? `<div class="sub" style="margin-top:4px">${rate.eta || rate.text}</div>` : ""}</div>
-        <div class="card kpi"><div class="label">Solar</div><div class="val c-pv">${W(sys.pv)}</div><div class="sub">${N(sys.today.pv, 1)} kWh today</div></div>
-        <div class="card kpi"><div class="label">Battery</div><div class="val c-bat">${W(sys.battery)}</div><div class="sub">↑ ${N(sys.today.charging)} / ↓ ${N(sys.today.discharging)} kWh</div></div>
-        <div class="card kpi"><div class="label">Grid</div><div class="val c-grid">${W(sys.grid)}</div><div class="sub">import ${N(sys.today.import)} · export ${N(sys.today.export)} kWh</div></div>
-        <div class="card kpi"><div class="label">Home load</div><div class="val c-load">${W(sys.load)}</div><div class="sub">${N(sys.today.usage)} kWh today</div></div>
-        ${gen ? `<div class="card kpi" style="border-color:#6b3a1d"><div class="label">Generator</div><div class="val c-gen">${W(sys.generator)}</div><div class="sub">${genSub}</div></div>` : ""}
-      </div>`;
-  }
-  const bat = sys.battery || 0, grid = sys.grid || 0;
-  const tile = (label, svg, foot, extra = "") => `<div class="card kpi gauge-tile"${extra}>${svg}<div class="label">${label}</div><div class="sub">${foot}</div></div>`;
-  return `<div class="grid ov-kpi gauges" style="margin-bottom:14px">
-      ${tile("Battery SOC", gaugeSvg(sys.soc || 0, 100, "var(--bat)", `${N(sys.soc, 0)}%`, rate ? rate.text : ""), rate && rate.eta ? rate.eta : `↑ ${N(sys.today.charging)} / ↓ ${N(sys.today.discharging)} kWh`)}
-      ${tile("Solar", gaugeSvg(sys.pv, sc.pv, "var(--pv)", W(sys.pv), `of ${sc.pv_source === "estimate" ? "~" : ""}${scaleKW(sc.pv || 0)}`), `${N(sys.today.pv, 1)} kWh today`)}
-      ${tile(bat > 20 ? "Charging" : bat < -20 ? "Discharging" : "Battery", gaugeSvg(bat, sc.battery, "var(--bat)", W(Math.abs(bat)), `of ${scaleKW(sc.battery || 0)}`), "battery power")}
-      ${tile(grid > 20 ? "Grid import" : grid < -20 ? "Grid export" : "Grid", gaugeSvg(grid, sc.grid, grid < -20 ? "var(--ok)" : "var(--grid)", W(Math.abs(grid)), `of ${scaleKW(sc.grid || 0)}`), `import ${N(sys.today.import)} · export ${N(sys.today.export)} kWh`)}
-      ${tile("Home load", gaugeSvg(sys.load, sc.load, "var(--load)", W(sys.load), `of ${scaleKW(sc.load || 0)}`), `${N(sys.today.usage)} kWh today`)}
-      ${gen ? tile("Generator", gaugeSvg(sys.generator, sc.generator || sc.grid, "var(--gen)", W(sys.generator), sc.generator ? `of ${scaleKW(sc.generator)}` : "running"), genSub, ' style="border-color:#6b3a1d"') : ""}
-    </div>`;
+    eta: left <= 0 ? (pct > 0 ? (full < 100 ? `at ${full}% limit` : "full") : `at ${target}%`) : pct > 0 ? (full < 100 ? `${full}% in ${dur}` : `full in ${dur}`) : `${target}% in ${dur}` };
 }
 
 // ------------------------------------------------------------------ login & boot

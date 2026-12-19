@@ -134,7 +134,8 @@ class SimInverter:
         setir(16, max(pv - max(batt, 0), 0)); setir(17, max(batt - pv, 0))
         setir(20, 2400); setir(23, 6000); setir(24, load // 3); setir(25, load // 3)
         setir(26, max(-grid, 0)); setir(27, max(grid, 0))
-        for n, k in ((28, "pv"),): setir(n, self.e_today[k] * 10 / 3)
+        for n in (28, 29, 30):  # PV1-3 energy today: split the total across the three strings
+            setir(n, self.e_today["pv"] * 10 / 3)
         setir(31, self.e_today["load"] * 10); setir(33, self.e_today["chg"] * 10)
         setir(34, self.e_today["dis"] * 10); setir(36, self.e_today["exp"] * 10)
         setir(37, self.e_today["imp"] * 10); setir(38, 3800); setir(39, 3790)

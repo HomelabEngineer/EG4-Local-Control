@@ -44,10 +44,23 @@ def test_scales_and_tile_settings():
                     break
                 time.sleep(0.5)
             assert sc["battery_kwh_source"] == "bms" and sc["battery_kwh"] == sc["battery_kwh_bms"] > 0
-            assert sc["battery_reserve"] == 20
             assert c.put("/api/tiles", json={"battery_kwh": 59.2, "battery_reserve": 10}).status_code == 200
             sc = c.get("/api/state").json()["scales"]
-            assert sc["battery_kwh"] == 59.2 and sc["battery_kwh_source"] == "setting" and sc["battery_reserve"] == 10
+            assert sc["battery_kwh"] == 59.2 and sc["battery_kwh_source"] == "setting"
+            # the inverter's own cut-off wins; the stored value is only a fallback while it can't be read
+            saved = dict(M.S.soc_limits)
+            M.S.soc_limits.clear()
+            sc = c.get("/api/state").json()["scales"]
+            assert sc["battery_reserve"] == 10 and sc["battery_reserve_source"] == "setting"
+            inv = M.S.mgr.inverters()[0].cfg.id
+            M.S.soc_limits[inv] = {"ongrid_cutoff": 25, "offgrid_cutoff": 12, "charge_limit": 95}
+            M.S.soc_limits_t = time.time()  # keep the background read from replacing it mid-test
+            try:
+                sc = c.get("/api/state").json()["scales"]
+                assert sc["battery_reserve"] == 25 and sc["battery_reserve_source"] == "inverter" and sc["battery_full"] == 95
+            finally:
+                M.S.soc_limits.clear()
+                M.S.soc_limits.update(saved)
             assert c.put("/api/tiles", json={"battery_reserve": 99}).status_code == 400
             assert c.put("/api/tiles", json={"style": "dial"}).status_code == 400
             assert c.put("/api/tiles", json={"grid_amps": 5}).status_code == 400
