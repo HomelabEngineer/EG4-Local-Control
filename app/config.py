@@ -142,12 +142,25 @@ class TilesConfig(BaseModel):
     battery_reserve: int = 20  # SOC where discharging stops, for "time left" estimates
 
 
-DEFAULT_DASHBOARD = [
-    {"type": "forecast"},
-    {"type": "power", "hours": 24},
-    {"type": "battery", "hours": 24},
-    {"type": "soc", "hours": 48},
+# Everything on the Overview, in order. Tiles sit side by side; other items have a width
+# (third / half / two-thirds / full) and can be "tall" (two rows high).
+DEFAULT_TOP = [
+    {"type": "tile_soc"}, {"type": "tile_solar"}, {"type": "tile_battery"}, {"type": "tile_grid"},
+    {"type": "tile_load"}, {"type": "tile_generator"},
+    {"type": "flow", "size": "half", "tall": True},
+    {"type": "devices", "size": "half"},
+    {"type": "ports", "size": "half"},
+    {"type": "actions", "size": "full"},
 ]
+DEFAULT_CHARTS = [
+    {"type": "forecast", "size": "full"},
+    {"type": "power", "hours": 24, "size": "full"},
+    {"type": "battery", "hours": 24, "size": "half"},
+    {"type": "soc", "hours": 48, "size": "half"},
+]
+DEFAULT_DASHBOARD = DEFAULT_TOP + DEFAULT_CHARTS
+BLOCK_TYPES = {d["type"] for d in DEFAULT_TOP}
+CHART_TYPES = {"forecast", "power", "battery", "soc", "pv", "grid", "load", "daily"}
 
 
 class OIDCConfig(BaseModel):
@@ -189,6 +202,7 @@ class AppConfig(BaseModel):
     storm: StormConfig = StormConfig()
     solar: SolarConfig = SolarConfig()
     dashboard: list[dict] = DEFAULT_DASHBOARD
+    dashboard_v: int = 1  # 2 = saved by a version where everything on the Overview can be arranged
     tiles: TilesConfig = TilesConfig()
     license_key: str = ""  # supporter license (Setup → License)
     github_token: str = ""  # "Sign in with GitHub" sponsor unlock (read:user)

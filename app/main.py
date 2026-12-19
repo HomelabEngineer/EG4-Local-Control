@@ -72,6 +72,8 @@ class State:
     lic_checked: float = 0.0
     import_task: Any = None
     users: Any = None
+    soc_limits: dict = {}
+    soc_limits_t: float = 0.0
     throttle: Any = None
     throttle_ip: Any = None
     mfa_fails: dict = {}
@@ -248,6 +250,9 @@ async def _services() -> None:
     while True:
         await asyncio.sleep(5)
         n += 1
+        if time.time() - S.soc_limits_t > (600 if S.soc_limits else 30):  # SOC limits for the battery tile
+            S.soc_limits_t = time.time()
+            asyncio.create_task(_refresh_soc_limits())
         try:
             m = S.mgr.metrics()
             m["storm_active"] = bool(S.storm.state.get("active"))
@@ -1147,6 +1152,34 @@ async def _guard(coro):
 
 
 # ---------------------------------------------------------------------- state
+SOC_REGS = {105: "ongrid_cutoff", 125: "offgrid_cutoff", 227: "charge_limit"}
+
+
+async def _refresh_soc_limits() -> None:
+    """Read the discharge cut-offs and charge limit from each inverter (holding regs 105, 125, 227)."""
+    for d in S.mgr.inverters():
+        if d.status != "online":
+            continue
+        try:
+            got = {}
+            for reg in SOC_REGS:  # single-register reads: some firmware rejects reads spanning gaps
+                got.update(await S.mgr.read_holding(d, reg, 1))
+            S.soc_limits[d.cfg.id] = {name: got.get(reg) for reg, name in SOC_REGS.items()} | {"t": time.time()}
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.debug("SOC limits from %s: %s", d.cfg.name, err)
+
+
+def _soc_limits() -> dict:
+    """System-wide values: the highest cut-off and lowest charge limit (parallel units should match)."""
+    vals = [v for k, v in S.soc_limits.items() if S.mgr.devs.get(k) is not None]
+    def pick(key, fn):
+        xs = [v[key] for v in vals if isinstance(v.get(key), int) and 0 <= v[key] <= 101]
+        return fn(xs) if xs else None
+    chg = pick("charge_limit", min)
+    return {"ongrid_cutoff": pick("ongrid_cutoff", max), "offgrid_cutoff": pick("offgrid_cutoff", max),
+            "charge_limit": None if chg is None else min(chg, 100)}
+
+
 def _scales() -> dict:
     """Full-scale values (watts) for the overview gauges, from the user's own equipment."""
     t = S.cfg.tiles
@@ -1167,9 +1200,14 @@ def _scales() -> dict:
         bat_w += amps * volts if amps else 12800  # FlexBOSS: about 250 A at 51.2 V
     bms_kwh = round(bms_ah * 51.2 / 1000, 1)  # EG4 lithium packs: 51.2 V nominal
     kwh, kwh_src = (t.battery_kwh, "setting") if t.battery_kwh > 0 else (bms_kwh, "bms")
+    lim = _soc_limits()
+    grid_down = bool((S.metrics or {}).get("grid_down"))
+    cutoff = lim["offgrid_cutoff"] if grid_down else lim["ongrid_cutoff"]
+    reserve, reserve_src = (cutoff, "inverter") if cutoff is not None else (t.battery_reserve, "setting")
     return {"pv": round(pv_w), "pv_source": pv_src, "grid": grid_w, "load": grid_w,
             "battery_kwh": kwh or None, "battery_kwh_source": kwh_src, "battery_kwh_bms": bms_kwh or None,
-            "battery_reserve": max(0, min(95, t.battery_reserve)),
+            "battery_reserve": max(0, min(95, reserve)), "battery_reserve_source": reserve_src,
+            "battery_full": lim["charge_limit"] or 100, "soc_limits": lim, "grid_down": grid_down,
             "battery": round(bat_w) or 12800, "generator": round((t.generator_kw or 0) * 1000) or None,
             "style": t.style if t.style in ("text", "gauge") else "text",
             "grid_amps": t.grid_amps, "grid_volts": t.grid_volts}
@@ -1817,14 +1855,49 @@ async def generator():
     return out
 
 
+def _dashboard_layout(items: list) -> list:
+    """Upgrade layouts saved before everything on the Overview could be arranged: those held only
+    charts, so put the standard tiles, diagram and cards in front of them."""
+    from .config import BLOCK_TYPES, DEFAULT_TOP
+
+    items = [dict(i) for i in items if isinstance(i, dict) and i.get("type")]
+    if S.cfg.dashboard_v < 2 and not any(i["type"] in BLOCK_TYPES for i in items):
+        for i in items:  # old "wide" flag becomes a size
+            if "size" not in i and "wide" in i:
+                i["size"] = "full" if i.pop("wide") else "half"
+        items = [dict(d) for d in DEFAULT_TOP] + items
+    return items
+
+
 @app.get("/api/dashboard")
 async def dashboard():
-    return S.cfg.dashboard
+    return _dashboard_layout(S.cfg.dashboard)
 
 
 @app.put("/api/dashboard")
 async def put_dashboard(body: list = Body(...)):
-    await _save_part(dashboard=body)
+    from .config import BLOCK_TYPES, CHART_TYPES
+
+    clean, seen = [], set()
+    for i in body[:60]:
+        if not isinstance(i, dict) or i.get("type") not in BLOCK_TYPES | CHART_TYPES:
+            raise HTTPException(400, f"Unknown item: {i!r:.60}")
+        if i["type"] in BLOCK_TYPES:
+            if i["type"] in seen:
+                continue  # tiles and panels appear once
+            seen.add(i["type"])
+        item = {"type": i["type"]}
+        if i.get("size") in ("third", "half", "two-thirds", "full"):
+            item["size"] = i["size"]
+        if i.get("tall"):
+            item["tall"] = True
+        for k, lo, hi in (("hours", 1, 8760), ("days", 1, 365)):
+            if isinstance(i.get(k), int) and lo <= i[k] <= hi:
+                item[k] = i[k]
+        if isinstance(i.get("title"), str) and i["title"].strip():
+            item["title"] = i["title"].strip()[:60]
+        clean.append(item)
+    await _save_part(dashboard=clean, dashboard_v=2)
     return {"ok": True}
 
 
