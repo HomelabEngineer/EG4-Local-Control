@@ -3,10 +3,10 @@
 
 const BLOCKS = {
   tile_soc: { title: "Battery SOC", tile: true },
-  tile_solar: { title: "Solar", tile: true },
+  tile_solar: { title: "Solar PV", tile: true },
   tile_battery: { title: "Battery power", tile: true },
   tile_grid: { title: "Grid", tile: true },
-  tile_load: { title: "Home load", tile: true },
+  tile_load: { title: "Load", tile: true },
   tile_generator: { title: "Generator", tile: true },
   flow: { title: "Power flow diagram", size: "half" },
   devices: { title: "Devices", size: "half" },
@@ -43,8 +43,8 @@ function tileHtml(type, sys) {
           `<div class="bar" style="margin-top:8px"><i style="width:${sys.soc || 0}%"></i></div>${rate ? `<div class="sub" style="margin-top:4px">${rate.eta || rate.text}</div>` : ""}`);
     case "tile_solar":
       return gauge
-        ? g("Solar", gaugeSvg(sys.pv, sc.pv, "var(--pv)", W(sys.pv), `of ${sc.pv_source === "estimate" ? "~" : ""}${scaleKW(sc.pv || 0)}`), `${N(t.pv, 1)} kWh today`)
-        : text("Solar", W(sys.pv), "c-pv", `<div class="sub">${N(t.pv, 1)} kWh today</div>`);
+        ? g("Solar PV", gaugeSvg(sys.pv, sc.pv, "var(--pv)", W(sys.pv), `of ${sc.pv_source === "estimate" ? "~" : ""}${scaleKW(sc.pv || 0)}`), `${N(t.pv, 1)} kWh today`)
+        : text("Solar PV", W(sys.pv), "c-pv", `<div class="sub">${N(t.pv, 1)} kWh today</div>`);
     case "tile_battery": {
       const label = bat > 20 ? "Charging" : bat < -20 ? "Discharging" : "Battery";
       return gauge
@@ -59,8 +59,8 @@ function tileHtml(type, sys) {
     }
     case "tile_load":
       return gauge
-        ? g("Home load", gaugeSvg(sys.load, sc.load, "var(--load)", W(sys.load), `of ${scaleKW(sc.load || 0)}`), `${N(t.usage)} kWh today`)
-        : text("Home load", W(sys.load), "c-load", `<div class="sub">${N(t.usage)} kWh today</div>`);
+        ? g("Load", gaugeSvg(sys.load, sc.load, "var(--load)", W(sys.load), `of ${scaleKW(sc.load || 0)}`), `${N(t.usage)} kWh today`)
+        : text("Load", W(sys.load), "c-load", `<div class="sub">${N(t.usage)} kWh today</div>`);
     case "tile_generator":
       if (!gen) return "";
       return gauge
@@ -78,7 +78,7 @@ function blockHtml(type, sys) {
     return `<div class="card"><h2>Devices</h2><table>${S.devices.map((d) => `<tr>
       <td><span class="status-dot ${d.status}"></span></td>
       <td><a href="#/device/${d.id}">${esc(d.name)}</a><div class="muted small">${esc(d.info.model || d.kind)} · ${esc(d.serial)} · ${esc(d.transport)}</div></td>
-      <td class="num">${d.kind === "inverter" ? `${W(P(d, "pv_total_power"))} PV<br><span class="muted small">${N(P(d, "battery_soc"))}% · ${W(P(d, "battery_power"))}</span>` : `${W(P(d, "grid_power"))} grid<br><span class="muted small">${W(sys.load)} home · ${W(P(d, "ups_power"))} backup</span>`}</td>
+      <td class="num">${d.kind === "inverter" ? `${W(P(d, "pv_total_power"))} PV<br><span class="muted small">${N(P(d, "battery_soc"))}% · ${W(P(d, "battery_power"))}</span>` : `${W(P(d, "grid_power"))} grid<br><span class="muted small">${W(sys.load)} load · ${W(P(d, "ups_power"))} backup</span>`}</td>
       <td class="muted small">${d.status === "online" ? ago(d.last_ok) : esc(d.error || d.status)}</td></tr>`).join("")}</table></div>`;
   }
   if (type === "ports") {

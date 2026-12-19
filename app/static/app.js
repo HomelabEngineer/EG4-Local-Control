@@ -335,10 +335,10 @@ function flowSvg(sys) {
     ${wire("w-bat", "M 170 370 C 300 370, 330 230, 375 225", "var(--bat)", bat, bat > 0)}
     ${wire("w-grid", "M 730 70 C 600 70, 570 200, 525 205", "var(--grid)", grid, grid < 0)}
     ${wire("w-load", "M 525 225 C 570 230, 600 370, 730 370", "var(--load)", sys.load, false)}
-    ${node(90, 70, "Solar", W(sys.pv), "var(--pv)")}
+    ${node(90, 70, "Solar PV", W(sys.pv), "var(--pv)")}
     ${node(90, 370, "Battery", W(Math.abs(bat)), "var(--bat)", `${N(sys.soc)}% · ${bat > 20 ? "charging" : bat < -20 ? "discharging" : "idle"}`)}
     ${node(810, 70, "Grid", W(Math.abs(grid)), "var(--grid)", grid > 20 ? "importing" : grid < -20 ? "exporting" : "")}
-    ${node(810, 370, "Home", W(sys.load), "var(--load)", sys.has_gridboss ? "via GridBOSS" : "")}
+    ${node(810, 370, "Load", W(sys.load), "var(--load)", sys.has_gridboss ? "via GridBOSS" : "")}
     <g class="node" transform="translate(450,215)"><rect x="-75" y="-42" width="150" height="84" rx="16" style="stroke:var(--accent)"/>
       <text class="l" x="0" y="-16" text-anchor="middle">${sys.has_gridboss ? "GridBOSS +" : ""}</text>
       <text class="v" x="0" y="6" text-anchor="middle">${nInv} × Inverter${nInv === 1 ? "" : "s"}</text>
@@ -436,7 +436,7 @@ PAGES.devices = (el) => {
         <div class="muted small" style="margin:6px 0">${esc(d.info.model || d.kind)} · S/N ${esc(d.serial)} · ${esc(d.transport)} ${esc(d.host)}</div>
         <div class="kv small"><div>Firmware</div><div class="mono">${esc(d.info.firmware || "–")}</div>
         ${d.kind === "inverter" ? `<div>Parallel group</div><div>${d.info.parallel_number ?? "–"} / phase ${d.info.parallel_phase ?? "–"}</div><div>PV</div><div>${W(P(d, "pv_total_power"))}</div><div>Battery</div><div>${N(P(d, "battery_soc"))}% · ${W(P(d, "battery_power"))}</div>`
-          : `<div>Grid</div><div>${W(P(d, "grid_power"))}</div><div>Home load (balance)</div><div>${W(S.system.load)}</div>`}
+          : `<div>Grid</div><div>${W(P(d, "grid_power"))}</div><div>Load (balance)</div><div>${W(S.system.load)}</div>`}
         </div>${d.error ? `<div class="banner bad small" style="margin:8px 0 0">${esc(d.error)}</div>` : ""}
       </a>`).join("") || `<div class="card empty">No devices. Add them in <a href="#/setup">Setup</a>.</div>`}</div>`;
   };
@@ -747,8 +747,8 @@ function barChart(canvas, labels, series) {
 }
 PAGES.charts = (el) => {
   el.innerHTML = `<div class="row between"><h1>Charts</h1><select data-range><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="72">3 days</option><option value="168">7 days</option><option value="720">30 days</option></select></div>
-    <div class="card"><div class="legend"><span><i style="background:var(--pv)"></i>Solar</span><span><i style="background:var(--bat)"></i>Battery (+charge)</span><span><i style="background:var(--grid)"></i>Grid (+import)</span><span><i style="background:var(--load)"></i>Load</span><span><i style="background:#fff"></i>SOC % (right)</span></div><canvas class="chart" data-c1></canvas></div>
-    <div class="card" style="margin-top:14px"><h2>Daily energy (kWh)</h2><div class="legend"><span><i style="background:var(--pv)"></i>Solar</span><span><i style="background:var(--grid)"></i>Import</span><span><i style="background:#2d6fb3"></i>Export</span><span><i style="background:var(--load)"></i>Usage</span></div><canvas class="chart" data-c2></canvas></div>
+    <div class="card"><div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i style="background:var(--bat)"></i>Battery (+charge)</span><span><i style="background:var(--grid)"></i>Grid (+import)</span><span><i style="background:var(--load)"></i>Load</span><span><i style="background:#fff"></i>SOC % (right)</span></div><canvas class="chart" data-c1></canvas></div>
+    <div class="card" style="margin-top:14px"><h2>Daily energy (kWh)</h2><div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i style="background:var(--grid)"></i>Import</span><span><i style="background:#2d6fb3"></i>Export</span><span><i style="background:var(--load)"></i>Usage</span></div><canvas class="chart" data-c2></canvas></div>
     <p class="muted small">History is recorded by this container every poll and kept for the number of days set in Setup. It starts when the container starts — no cloud backfill.</p>`;
   const draw = async () => {
     const hours = Number($("[data-range]", el).value);

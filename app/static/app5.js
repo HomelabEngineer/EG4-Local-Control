@@ -52,6 +52,7 @@ PAGES.setup = (el, parts) => {
   tc.style.marginTop = "14px";
   el.appendChild(tc);
   tilesCard(tc);
+  el.insertAdjacentHTML("beforeend", aboutCard());
   return r;
 };
 
@@ -142,6 +143,7 @@ function accountPage(el) {
       ${AUTH.user ? `<button data-mfa>Two-factor sign-in</button>` : ""}
       <button data-all>Sign out on all devices</button><button class="primary" data-out>Sign out</button></div>
     <p class="small muted" style="margin-bottom:0">Setup, users, devices and firmware are for admins.</p></div>`;
+  el.insertAdjacentHTML("beforeend", aboutCard());
   $("[data-pw]", el)?.addEventListener("click", changePassword);
   $("[data-mfa]", el)?.addEventListener("click", mfaManager);
   $("[data-out]", el).onclick = () => signOut("/api/logout");
@@ -442,4 +444,16 @@ function tilesCard(box) {
         generator_kw: Number($("[data-gen]", box).value) || 0, battery_kwh: Number($("[data-kwh]", box).value) || 0 } }), "Saved");
     } catch { /* toasted */ }
   };
+}
+
+// ------------------------------------------------------------------ About (version)
+function aboutCard() {
+  const v = (AUTH && AUTH.version) || "?";
+  return `<div class="card about" style="margin-top:14px;max-width:none"><div class="row between" style="flex-wrap:wrap;gap:10px">
+    <div><h2 style="margin:0">About</h2><div class="small muted" style="margin-top:4px">EG4 Local Control <b class="mono" data-version>v${esc(v)}</b></div></div>
+    <div class="row small" style="gap:14px;flex-wrap:wrap">
+      <a href="https://github.com/HomelabEngineer/EG4-Local-Control/blob/main/CHANGELOG.md" target="_blank" rel="noopener">What's new</a>
+      <a href="https://github.com/HomelabEngineer/EG4-Local-Control" target="_blank" rel="noopener">Project on GitHub</a>
+      <a href="https://github.com/HomelabEngineer/EG4-Local-Control/issues" target="_blank" rel="noopener">Report a problem</a>
+      <a href="https://github.com/sponsors/HomelabEngineer" target="_blank" rel="noopener">Sponsor</a></div></div></div>`;
 }

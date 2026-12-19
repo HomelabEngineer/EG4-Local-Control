@@ -592,3 +592,15 @@ curl -X POST http://host:8080/api/group -H 'Content-Type: application/json' \
 curl -X POST http://host:8080/api/group -H 'Content-Type: application/json' \
   -d '{"op":"set","type":"value","addr":66,"value":8}'
 ```
+
+## Releasing a new version
+
+The version shown under Setup → About comes from `app/__init__.py`. For each release, set the
+same number in all four places. The tests fail if any of them disagree:
+
+1. `app/__init__.py`: `__version__ = "x.y.z"`
+2. `Dockerfile`: `ARG VERSION=x.y.z`
+3. `CHANGELOG.md`: a new `## x.y.z` section at the top
+4. `unraid-template.xml` (and the CA repo's copy): a new `### x.y.z` entry at the top of `<Changes>`
+
+Then tag the commit `vx.y.z` and push the image.

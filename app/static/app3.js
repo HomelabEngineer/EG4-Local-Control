@@ -112,7 +112,7 @@ async function renderWidget(box, wdg) {
   if (wdg.type === "forecast") return renderForecast(body);
   if (wdg.type === "daily") {
     const d = await api(`/api/daily?days=${wdg.days || 14}`);
-    body.innerHTML = `<div class="legend"><span><i style="background:var(--pv)"></i>Solar</span><span><i style="background:var(--grid)"></i>Import</span><span><i style="background:#2d6fb3"></i>Export</span><span><i style="background:var(--load)"></i>Usage</span></div><canvas class="chart" style="height:220px"></canvas>`;
+    body.innerHTML = `<div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i style="background:var(--grid)"></i>Import</span><span><i style="background:#2d6fb3"></i>Export</span><span><i style="background:var(--load)"></i>Usage</span></div><canvas class="chart" style="height:220px"></canvas>`;
     if (d.length) barChart($("canvas", body), d.map((x) => x.day), [{ values: d.map((x) => x.pv), color: CSSV("--pv") }, { values: d.map((x) => x.import), color: CSSV("--grid") }, { values: d.map((x) => x.export), color: "#2d6fb3" }, { values: d.map((x) => x.usage), color: CSSV("--load") }]);
     return;
   }
@@ -120,7 +120,7 @@ async function renderWidget(box, wdg) {
   const r = (await hist(hours)).rows;
   const col = (i) => r.map((x) => [x[0], x[i]]);
   const defs = {
-    power: [{ name: "Load", pts: col(4), color: CSSV("--load"), fill: true }, { name: "Grid", pts: col(3), color: "#ff5d6c", fill: true }, { name: "Solar PV", pts: col(1), color: CSSV("--pv"), fill: true }],
+    power: [{ name: "Load", pts: col(4), color: CSSV("--load"), fill: true }, { name: "Grid", pts: col(3), color: CSSV("--grid"), fill: true }, { name: "Solar PV", pts: col(1), color: CSSV("--pv"), fill: true }],
     battery: [{ name: "Battery (+charge)", pts: col(2), color: CSSV("--bat"), fill: true }],
     soc: [{ name: "SOC", pts: col(5), color: CSSV("--bat"), fill: true, right: true, width: 2 }],
     pv: [{ name: "Solar PV", pts: col(1), color: CSSV("--pv"), fill: true }],
