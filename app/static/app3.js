@@ -163,7 +163,7 @@ async function renderForecast(body) {
     <div style="position:relative;height:22px;margin-left:52px;margin-right:40px">${icons.map((p) => `<span title="${esc(p.sky)}" style="position:absolute;left:${((p.ts - xmin) / (xmax - xmin)) * 100}%;transform:translateX(-50%)">${sky(p.sky)}</span>`).join("")}</div>
     <canvas class="chart" style="height:200px"></canvas>
     <div class="row between small muted" style="margin-top:4px"><div class="legend"><span><i style="background:var(--pv)"></i>Generated</span><span><i style="background:var(--pv);opacity:.5"></i>Predicted (dashed)</span><span><i style="background:#ff5d5d"></i>Now</span><span><i style="background:#cfd8e3"></i>Cloud cover</span></div>
-      <span>Forecast ${N(f.today_predicted)} kWh today · peak ${N(f.peak_kw_today, 1)} kW${f.calibration && f.calibration !== 1 ? ` · calibrated ×${f.calibration} (${f.calibration_days} days)` : ""} <a href="javascript:void 0" data-solar-cfg>⚙</a></span></div>
+      <span>${f.place ? `${esc(f.place)} · ` : ""}Forecast ${N(f.today_predicted)} kWh today · peak ${N(f.peak_kw_today, 1)} kW${f.calibration && f.calibration !== 1 ? ` · calibrated ×${f.calibration} (${f.calibration_days} days)` : ""} <a href="javascript:void 0" data-solar-cfg>⚙</a></span></div>
     ${f.error ? `<div class="banner bad small">${esc(f.error)}</div>` : ""}`;
   $("[data-solar-cfg]", body).onclick = solarSettings;
   tsChart($("canvas", body), {
@@ -218,54 +218,5 @@ function solarSettings() {
 }
 
 // ---------------------------------------------------------------- overview = original top + widgets
-const _overview = PAGES.overview;
-PAGES.overview = (el) => {
-  el.classList.add("ov");
-  el.innerHTML = `<div data-top></div><div class="row between ov-charts-h" style="margin:18px 0 10px"><h2 style="margin:0">Charts</h2><button data-cust>Customize</button></div><div data-wg class="grid g2 ov-charts"></div>`;
-  const top = _overview($("[data-top]", el));
-  let layout = [], editing = false;
-  const wg = $("[data-wg]", el);
-  const save = () => api("/api/dashboard", { method: "PUT", body: layout }).catch((e) => toast(e.message, true));
-  const drawAll = () => {
-    wg.innerHTML = layout.map((w, i) => {
-      const meta = WIDGETS[w.type] || { title: w.type };
-      const wide = isWide(w);
-      return `<div class="card" data-w="${i}" style="${wide ? "grid-column:1/-1" : ""}"><div class="row between" style="margin-bottom:6px"><h2 style="margin:0">${esc(w.title || meta.title)}</h2>
-        <div class="row">${meta.hours ? `<select data-h="${i}">${RANGES.map(([h, l]) => `<option value="${h}" ${h === (w.hours || 24) ? "selected" : ""}>${l}</option>`).join("")}</select>` : ""}
-        ${meta.days ? `<select data-d="${i}">${[7, 14, 30, 60, 90].map((d) => `<option value="${d}" ${d === (w.days || 14) ? "selected" : ""}>${d} days</option>`).join("")}</select>` : ""}
-        ${editing ? `<button data-up="${i}">↑</button><button data-dn="${i}">↓</button><button data-wide="${i}">${wide ? "Half" : "Full"} width</button><button class="danger" data-rm="${i}">Remove</button>` : ""}</div></div><div data-wb class="muted small">Loading…</div></div>`;
-    }).join("") + (editing ? `<div class="card" style="grid-column:1/-1"><div class="row"><b>Add chart:</b><select data-new>${Object.entries(WIDGETS).map(([k, v]) => `<option value="${k}">${v.title}</option>`).join("")}</select><button class="primary" data-addw>Add</button><button data-reset>Reset to default</button></div></div>` : "");
-    $$("[data-w]", wg).forEach((box) => renderWidget(box, layout[box.dataset.w]).catch((e) => ($("[data-wb]", box).textContent = e.message)));
-    $$("[data-h]", wg).forEach((s) => (s.onchange = () => { layout[s.dataset.h].hours = Number(s.value); save(); drawAll(); }));
-    $$("[data-d]", wg).forEach((s) => (s.onchange = () => { layout[s.dataset.d].days = Number(s.value); save(); drawAll(); }));
-    $$("[data-up]", wg).forEach((b) => (b.onclick = () => { const i = Number(b.dataset.up); if (i > 0) { [layout[i - 1], layout[i]] = [layout[i], layout[i - 1]]; save(); drawAll(); } }));
-    $$("[data-dn]", wg).forEach((b) => (b.onclick = () => { const i = Number(b.dataset.dn); if (i < layout.length - 1) { [layout[i + 1], layout[i]] = [layout[i], layout[i + 1]]; save(); drawAll(); } }));
-    $$("[data-wide]", wg).forEach((b) => (b.onclick = () => { const w = layout[b.dataset.wide]; w.wide = !isWide(w); save(); drawAll(); }));
-    $$("[data-rm]", wg).forEach((b) => (b.onclick = () => { layout.splice(Number(b.dataset.rm), 1); save(); drawAll(); }));
-    $("[data-addw]", wg)?.addEventListener("click", () => { const t = $("[data-new]", wg).value; layout.push({ type: t, hours: 24 }); save(); drawAll(); });
-    $("[data-reset]", wg)?.addEventListener("click", async () => { layout = [{ type: "forecast" }, { type: "power", hours: 24 }, { type: "battery", hours: 24 }, { type: "soc", hours: 48 }]; await save(); drawAll(); });
-  };
-  const tilesBar = () => {
-    $("[data-tilebar]", el)?.remove();
-    if (!editing) return;
-    let mine = "";
-    try { mine = localStorage.getItem("eg4l.tiles") || ""; } catch { /* private mode */ }
-    const def = (S?.scales?.style || "text") === "gauge" ? "gauges" : "text";
-    $("[data-top]", el).insertAdjacentHTML("beforebegin", `<div class="card tight row" data-tilebar style="margin-bottom:12px;gap:10px;flex-wrap:wrap">
-      <b>Top tiles on this device:</b>
-      <select data-tsel><option value="" ${!mine ? "selected" : ""}>Default (${def})</option><option value="text" ${mine === "text" ? "selected" : ""}>Text</option><option value="gauge" ${mine === "gauge" ? "selected" : ""}>Text with arc gauges</option></select>
-      <span class="small muted">Scales and the default are under Setup → Overview tiles.</span></div>`);
-    $("[data-tsel]", el).onchange = (e) => {
-      try { e.target.value ? localStorage.setItem("eg4l.tiles", e.target.value) : localStorage.removeItem("eg4l.tiles"); } catch { /* private mode */ }
-      top?.update?.();
-      tilesBar();
-    };
-  };
-  $("[data-cust]", el).onclick = () => { editing = !editing; $("[data-cust]", el).textContent = editing ? "Done" : "Customize"; drawAll(); tilesBar(); };
-  api("/api/dashboard").then((l) => { layout = l; drawAll(); });
-  let n = 0;
-  return {
-    update: () => { top?.update?.(); if (++n % 20 === 0 && !editing) $$("[data-w]", wg).forEach((box) => renderWidget(box, layout[box.dataset.w]).catch(() => {})); },
-    refreshWidgets: drawAll,
-  };
-};
+// The Overview page itself lives in app6.js (arrangeable layout).
+

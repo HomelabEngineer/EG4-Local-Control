@@ -2,7 +2,7 @@
    Live data (/api/*) is never cached — it always comes from the server. */
 const CACHE = "eg4l-shell-__ASSET_V__";
 const SHELL = [
-  "/static/style.css", "/static/app.js", "/static/app2.js", "/static/app3.js", "/static/app4.js", "/static/app5.js", "/static/mfa.js",
+  "/static/style.css", "/static/app.js", "/static/app2.js", "/static/app3.js", "/static/app4.js", "/static/app5.js", "/static/app6.js", "/static/mfa.js",
   "/manifest.webmanifest", "/static/icons/icon-192.png", "/static/icons/icon-512.png",
 ];
 
