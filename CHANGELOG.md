@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.4.0 — 2026-12-18
+
+### Added
+- **Arrange everything on the Overview.** Every tile (Battery SOC, Solar, Battery, Grid, Home
+  load, Generator), the power-flow diagram, Devices, GridBOSS smart ports, Quick actions and every
+  chart is now a separate item that can go anywhere: a chart above the tiles, the diagram at the
+  bottom, and so on. Press **Customize layout**, then:
+  - drag items by ⠿ (mouse);
+  - use ↑ ↓ or the position number (touch screens);
+  - set panels and charts to ⅓, ½, ⅔ or full width, or **Tall** (two rows high), so smaller
+    cards stack beside them;
+  - remove items, add them back, or reset to the default.
+- **Per-device layouts.** Choose **Layout: Just this device** in Customize to give a phone or wall
+  tablet its own arrangement, saved in that browser. Viewer accounts can now arrange their own
+  screen; they can't change the shared layout.
+- The Battery SOC tile reads the **discharge cut-offs and charge limit from the inverters**
+  (on-grid end-of-discharge SOC, off-grid/EPS low limit, system charge limit). "Time left" and
+  "full in" now use your real settings: the off-grid cut-off while the grid is down, and the
+  charge limit (for example "90% in 1h 20m") when it's below 100%. There's nothing to enter.
+
+### Changed
+- Layouts saved by earlier versions (charts only) are upgraded automatically: the standard tiles,
+  diagram and cards are added in front of your charts.
+- The phone-only reordering rules are gone; phones follow the layout (or their own).
+
 ## 1.3.0 — 2026-12-18
 
 ### Added
@@ -17,7 +42,11 @@
   from the BMS (amp-hours × 51.2 V) or can be entered under Setup → Overview tiles, along with
   the discharge stop level (default 20%).
 
+- The solar forecast widget shows the forecast location (for example "Austin, TX").
+
 ### Fixed
+- Simulator: "kWh today" for solar showed only a third of the real value (only one of the
+  three PV-string energy registers was filled).
 - Added a test that loads all UI scripts together, to catch duplicate names that would stop
   the page from loading.
 
