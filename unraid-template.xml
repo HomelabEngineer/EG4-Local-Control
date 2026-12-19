@@ -33,6 +33,8 @@
   <DonateLink>https://github.com/sponsors/HomelabEngineer</DonateLink>
   <Requires>EG4 FlexBOSS inverters and/or a GridBOSS reachable on your network through their Wi-Fi dongles (TCP port 8000), a Modbus TCP gateway, or a USB-RS485 adapter (add it as a Device in the container settings).</Requires>
   <Changes>
+### 1.4.1 (2026-12-19)
+- Grid is blue everywhere, "Solar PV" and "Load" labels match the Overview chart, and Setup shows the app version.
 ### 1.4.0 (2026-12-18)
 - Arrange everything on the Overview: tiles, power-flow diagram, devices, smart ports and charts can go anywhere, at any width. Phones and wall tablets can keep their own layout.
 - Battery time left and "full in" use the cut-off and charge limit read from your inverters.

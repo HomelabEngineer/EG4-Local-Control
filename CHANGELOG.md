@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.1 — 2026-12-19
+
+### Fixed
+- Grid in the Overview chart is now the same blue as the Grid tile, gauge and diagram.
+- "Solar PV" is used everywhere (tiles, gauges, diagram, chart legends), matching the Overview chart.
+- The diagram's "Home" and the "Home load" tile and gauge now say **Load**.
+
+### Added
+- **Setup → About** shows the app version (also on the Account page for non-admin users), with
+  links to what's new, the project and issue reporting.
+- A test checks that the version in the app, Dockerfile, changelog and Unraid template all match.
+
 ## 1.4.0 — 2026-12-18
 
 ### Added
