@@ -122,7 +122,7 @@ async function renderWidget(box, wdg) {
   const defs = {
     power: [{ name: "Load", pts: col(4), color: CSSV("--load"), fill: true }, { name: "Grid", pts: col(3), color: CSSV("--grid"), fill: true }, { name: "Solar PV", pts: col(1), color: CSSV("--pv"), fill: true }],
     battery: [{ name: "Battery (+charge)", pts: col(2), color: CSSV("--bat"), fill: true }],
-    soc: [{ name: "SOC", pts: col(5), color: CSSV("--bat"), fill: true, right: true, width: 2 }],
+    soc: [{ name: "SOC", pts: col(5), color: CSSV("--soc"), fill: true, right: true, width: 2 }],
     pv: [{ name: "Solar PV", pts: col(1), color: CSSV("--pv"), fill: true }],
     grid: [{ name: "Grid (+import)", pts: col(3), color: CSSV("--grid"), fill: true }],
     load: [{ name: "Load", pts: col(4), color: CSSV("--load"), fill: true }],
