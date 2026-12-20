@@ -1,6 +1,7 @@
 :root {
   --bg: #0d1117; --panel: #151b23; --panel2: #1b232d; --line: #273140; --text: #e6edf3;
   --muted: #8b98a8; --pv: #f5b82e; --bat: #3fcf8e; --grid: #4aa3ff; --load: #b48cff;
+  --soc: #ffffff;  /* battery state of charge (green is battery power) */
   --gen: #ff8a4a; --danger: #ff5d5d; --warn: #ffb02e; --ok: #3fcf8e; --accent: #f5b82e;
   --radius: 12px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
@@ -30,7 +31,7 @@ h1 { font-size: 20px; margin: 4px 0 14px; } h2 { font-size: 16px; margin: 0 0 10
 .kpi .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .5px; }
 .kpi .val { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
 .kpi .sub { color: var(--muted); font-size: 12px; }
-.c-pv { color: var(--pv); } .c-bat { color: var(--bat); } .c-grid { color: var(--grid); } .c-load { color: var(--load); } .c-gen { color: var(--gen); }
+.c-pv { color: var(--pv); } .c-bat { color: var(--bat); } .c-soc { color: var(--soc); } .c-grid { color: var(--grid); } .c-load { color: var(--load); } .c-gen { color: var(--gen); }
 .muted { color: var(--muted); } .small { font-size: 12px; } .mono { font-family: var(--mono); }
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .between { justify-content: space-between; }
@@ -247,3 +248,5 @@ body.notadmin input[data-rv] { pointer-events: none; opacity: .55; }
   .dash-item.is-tile { grid-column: span 1 !important; }
   .dash-tools b { max-width: 90px; }
 }
+
+.bar.soc > i { background: var(--soc); }

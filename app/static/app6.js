@@ -38,9 +38,9 @@ function tileHtml(type, sys) {
   switch (type) {
     case "tile_soc":
       return gauge
-        ? g("Battery SOC", gaugeSvg(sys.soc || 0, 100, "var(--bat)", `${N(sys.soc, 0)}%`, rate ? rate.text : ""), rate && rate.eta ? rate.eta : `↑ ${N(t.charging)} / ↓ ${N(t.discharging)} kWh`)
-        : text("Battery SOC", `${N(sys.soc)}%${rate && rate.pct ? ` <span class="rate ${rate.pct > 0 ? "up" : "down"}">${rate.text}</span>` : ""}`, "c-bat",
-          `<div class="bar" style="margin-top:8px"><i style="width:${sys.soc || 0}%"></i></div>${rate ? `<div class="sub" style="margin-top:4px">${rate.eta || rate.text}</div>` : ""}`);
+        ? g("Battery SOC", gaugeSvg(sys.soc || 0, 100, "var(--soc)", `${N(sys.soc, 0)}%`, rate ? rate.text : ""), rate && rate.eta ? rate.eta : `↑ ${N(t.charging)} / ↓ ${N(t.discharging)} kWh`)
+        : text("Battery SOC", `${N(sys.soc)}%${rate && rate.pct ? ` <span class="rate ${rate.pct > 0 ? "up" : "down"}">${rate.text}</span>` : ""}`, "c-soc",
+          `<div class="bar soc" style="margin-top:8px"><i style="width:${sys.soc || 0}%"></i></div>${rate ? `<div class="sub" style="margin-top:4px">${rate.eta || rate.text}</div>` : ""}`);
     case "tile_solar":
       return gauge
         ? g("Solar PV", gaugeSvg(sys.pv, sc.pv, "var(--pv)", W(sys.pv), `of ${sc.pv_source === "estimate" ? "~" : ""}${scaleKW(sc.pv || 0)}`), `${N(t.pv, 1)} kWh today`)

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.2 — 2026-12-19
+
+### Fixed
+- Battery state of charge is now **white everywhere**: the SOC gauge, the text tile and its bar, the
+  SOC chart on the Overview, the device page and the Charts page. Green is kept for battery power,
+  so the two no longer look alike. The colour is set in one place (`--soc` in `style.css`).
+
 ## 1.4.1 — 2026-12-19
 
 ### Fixed

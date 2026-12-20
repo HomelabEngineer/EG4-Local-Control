@@ -498,7 +498,7 @@ DEVICE_TABS.batteries = (el, id) => {
     if (!b) { el.innerHTML = `<div class="card empty">No battery data (yet).</div>`; return; }
     const mods = b.batteries || [];
     el.innerHTML = `<div class="grid g4" style="margin-bottom:14px">
-      <div class="card kpi"><div class="label">SOC / SOH</div><div class="val c-bat">${N(b.soc)}% <span class="muted small">SOH ${N(b.soh)}%</span></div></div>
+      <div class="card kpi"><div class="label">SOC / SOH</div><div class="val c-soc">${N(b.soc)}% <span class="muted small">SOH ${N(b.soh)}%</span></div></div>
       <div class="card kpi"><div class="label">Voltage / current</div><div class="val">${N(b.voltage, 2)} V</div><div class="sub">${N(b.current, 1)} A · ${esc(b.status || "")}</div></div>
       <div class="card kpi"><div class="label">Capacity</div><div class="val">${N(b.current_capacity, 0)} / ${N(b.max_capacity, 0)} Ah</div><div class="sub">${b.battery_count ?? mods.length} modules · ${b.cycle_count ?? "–"} cycles</div></div>
       <div class="card kpi"><div class="label">BMS limits</div><div class="val">${N(b.bms_charge_current_limit)} / ${N(b.bms_discharge_current_limit)} A</div><div class="sub">charge ${N(b.bms_charge_voltage_ref)} V · cut-off ${N(b.bms_discharge_cutoff)} V</div></div>
@@ -747,7 +747,7 @@ function barChart(canvas, labels, series) {
 }
 PAGES.charts = (el) => {
   el.innerHTML = `<div class="row between"><h1>Charts</h1><select data-range><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="72">3 days</option><option value="168">7 days</option><option value="720">30 days</option></select></div>
-    <div class="card"><div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i style="background:var(--bat)"></i>Battery (+charge)</span><span><i style="background:var(--grid)"></i>Grid (+import)</span><span><i style="background:var(--load)"></i>Load</span><span><i style="background:#fff"></i>SOC % (right)</span></div><canvas class="chart" data-c1></canvas></div>
+    <div class="card"><div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i style="background:var(--bat)"></i>Battery (+charge)</span><span><i style="background:var(--grid)"></i>Grid (+import)</span><span><i style="background:var(--load)"></i>Load</span><span><i style="background:var(--soc)"></i>SOC % (right)</span></div><canvas class="chart" data-c1></canvas></div>
     <div class="card" style="margin-top:14px"><h2>Daily energy (kWh)</h2><div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i style="background:var(--grid)"></i>Import</span><span><i style="background:#2d6fb3"></i>Export</span><span><i style="background:var(--load)"></i>Usage</span></div><canvas class="chart" data-c2></canvas></div>
     <p class="muted small">History is recorded by this container every poll and kept for the number of days set in Setup. It starts when the container starts — no cloud backfill.</p>`;
   const draw = async () => {
@@ -760,7 +760,7 @@ PAGES.charts = (el) => {
     else if (c1) lineChart($("[data-c1]", el), r.map((x) => x[0]), [
       { values: r.map((x) => x[1]), color: css("--pv") }, { values: r.map((x) => x[2]), color: css("--bat") },
       { values: r.map((x) => x[3]), color: css("--grid") }, { values: r.map((x) => x[4]), color: css("--load") },
-      { values: r.map((x) => x[5]), color: "#ffffff", right: true, width: 1 },
+      { values: r.map((x) => x[5]), color: CSSV("--soc"), right: true, width: 1 },
     ], { fmt: (v) => W(v), right: true, long: hours > 24 });
     const d = await api(`/api/daily?days=30`);
     if (d.length) barChart($("[data-c2]", el), d.map((x) => x.day), [
