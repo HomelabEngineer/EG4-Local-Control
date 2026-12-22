@@ -33,6 +33,14 @@
   <DonateLink>https://github.com/sponsors/HomelabEngineer</DonateLink>
   <Requires>EG4 FlexBOSS inverters and/or a GridBOSS reachable on your network through their Wi-Fi dongles (TCP port 8000), a Modbus TCP gateway, or a USB-RS485 adapter (add it as a Device in the container settings).</Requires>
   <Changes>
+### 1.5.2 (2026-12-22)
+- Fixed the EG4 cloud dongle list failing on an empty serverId.
+- Charging limits shows battery and cell temperatures, packs reporting and capacity.
+### 1.5.1 (2026-12-22)
+- Controls: new Charging limits card shows what is capping battery charging, and what the app is holding, with release-all.
+### 1.5.0 (2026-12-22)
+- Storm Mode: only pre-charge from the grid outside your peak hours (with an override when the storm is close).
+- Storm Mode: keep solar for the battery during peak hours; evcc gets no excess until the pre-charge target.
 ### 1.4.2 (2026-12-19)
 - Battery state of charge is white everywhere (gauge, tile, charts); green stays for battery power.
 ### 1.4.1 (2026-12-19)

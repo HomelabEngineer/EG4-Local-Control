@@ -2,7 +2,7 @@
 # Python 3.13 is required: the stdlib TLS-PSK support used for encrypted EG4 dongles landed in 3.13.
 FROM python:3.13-slim
 
-ARG VERSION=1.4.2
+ARG VERSION=1.5.2
 LABEL org.opencontainers.image.title="EG4 Local Control" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.source="https://github.com/HomelabEngineer/eg4-local-control"

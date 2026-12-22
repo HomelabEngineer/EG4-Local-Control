@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.5.2 — 2026-12-22
+
+### Fixed
+- Setup → Cloud dongle list failed with "validation errors for DatalogListResponse … serverId"
+  when the EG4 cloud sent an empty serverId. The list is now read directly and blank fields
+  are tolerated.
+
+### Changed
+- Charging limits shows the battery temperature, the coldest and warmest cell, packs reporting
+  and capacity separately, so you can compare them with the battery's own app.
+
+## 1.5.1 — 2026-12-22
+
+### Added
+- Controls → **Charging limits**: for each inverter, what the battery is charging at and every
+  limit that can cap it (battery BMS charge current, per-pack limits and cell temperature,
+  inverter charge current reg 101, charge power % reg 64, AC charge power, charge SOC limit),
+  with the one that matches the current rate highlighted.
+- The same card lists everything the app is holding (charge boosts, reserve overrides) and who
+  holds it, with a button to release all of it and restore the saved settings.
+
+## 1.5.0 — 2026-12-22
+
+### Added
+- Storm Mode peak hours: set your utility's peak periods and only pre-charge from the grid
+  outside them. The reserve still goes up right away; the grid charge pauses during peak and
+  resumes after, unless the storm is due within a set number of hours.
+- Storm Mode "Keep solar for the battery" (during peak hours, or whenever Storm Mode is on):
+  evcc gets no spare solar until the battery reaches the pre-charge target, regardless of
+  evcc's battery settings. The evcc probe and evcc grid-charge requests pause meanwhile.
+- Storm page status shows the pre-charge state, peak hours and whether solar is being kept.
+
 ## 1.4.2 — 2026-12-19
 
 ### Fixed
