@@ -26,6 +26,23 @@ def _dump(obj: Any) -> Any:
     return obj
 
 
+def normalize_dongle(r: dict) -> dict:
+    """Keep every field EG4 sends; coerce the ones the UI relies on, tolerating blanks."""
+    out = dict(r)
+    for k in ("serverId", "plantId"):
+        v = r.get(k)
+        try:
+            out[k] = int(v) if v not in (None, "") else None
+        except (TypeError, ValueError):
+            out[k] = None
+    lost = r.get("lost")
+    out["lost"] = lost.lower() == "true" if isinstance(lost, str) else bool(lost)
+    out["datalogSn"] = str(r.get("datalogSn") or "")
+    out["datalogTypeText"] = r.get("datalogTypeText") or r.get("datalogType") or ""
+    out["lastUpdateTime"] = r.get("lastUpdateTime") or ""
+    return out
+
+
 class CloudLink:
     def __init__(self) -> None:
         self.cfg: CloudConfig | None = None
@@ -98,9 +115,23 @@ class CloudLink:
         return bool(await c.api.firmware.start_firmware_update(serial, try_fast_mode=fast))
 
     async def dongles(self) -> list[dict]:
-        c = await self._get()
-        resp = await c.api.devices.get_datalog_list(-1)
-        return _dump(resp.rows)
+        """All dongles on the account. Read raw: EG4 sometimes sends fields the library's
+        strict model rejects (e.g. serverId as an empty string), which would fail the whole list."""
+        api = await self._get()
+        await api._ensure_authenticated()
+        rows: list[dict] = []
+        page = 1
+        while True:
+            resp = await api._request("POST", "/WManage/web/config/datalog/list",
+                                      data={"page": page, "rows": 30, "plantId": -1,
+                                            "searchType": "serialNum", "searchText": ""})
+            batch = (resp or {}).get("rows") or []
+            rows += [normalize_dongle(r) for r in batch if isinstance(r, dict)]
+            total = (resp or {}).get("total") or 0
+            if not batch or len(rows) >= total or page >= 20:
+                break
+            page += 1
+        return rows
 
     async def dongle_status(self, datalog_sn: str) -> dict:
         c = await self._get()

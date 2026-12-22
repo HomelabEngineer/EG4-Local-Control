@@ -110,6 +110,12 @@ class StormConfig(BaseModel):
     precharge: bool = True
     precharge_power_kw: float = 10.0
     precharge_soc: int = 100
+    # time-of-use: only grid-charge outside the utility's peak hours (local time)
+    offpeak_only: bool = False
+    peak_periods: list[dict] = [{"days": [0, 1, 2, 3, 4], "start": "16:00", "end": "21:00"}]  # 0 = Monday
+    peak_urgent_hours: float = 2.0  # charge during peak anyway when the storm is due within this (0 = never)
+    # keep solar for the battery: evcc is sent no excess and can't grid-charge, until the target SOC
+    solar_first: str = "off"  # off | peak (during peak hours) | always (whenever Storm Mode is on)
     hold_hours: float = 2.0  # stay active this long after the last alert ends
     notify: bool = True
     check_minutes: int = 10

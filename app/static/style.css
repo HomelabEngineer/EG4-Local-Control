@@ -250,3 +250,8 @@ body.notadmin input[data-rv] { pointer-events: none; opacity: .55; }
 }
 
 .bar.soc > i { background: var(--soc); }
+
+/* Storm Mode peak-hours editor */
+.daypick { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.daypick .chip { cursor: pointer; padding: 4px 9px; user-select: none; }
+.peak-row input[type=time] { width: auto; }

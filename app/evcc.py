@@ -85,17 +85,30 @@ class Probe:
                 "reason": self.reason, **self.last}
 
 
-def evcc_values(m: dict, offset: int) -> dict:
-    """Values in evcc's sign conventions (grid + import, battery + discharge)."""
-    return {
-        "grid_power": round((m.get("grid") or 0) - offset),
-        "grid_power_real": round(m.get("grid") or 0),
+def evcc_values(m: dict, offset: int, solar_first_headroom: float | None = None) -> dict:
+    """Values in evcc's sign conventions (grid + import, battery + discharge).
+
+    With `solar_first_headroom` (Storm Mode keeping solar for the battery), evcc is shown no
+    spare solar: no export, no battery charging, and whatever more the battery could still
+    take shows as grid import. So evcc won't start, and will step down, solar charging.
+    """
+    grid = m.get("grid") or 0
+    bat = m.get("battery") or 0  # + charge / - discharge
+    out = {
+        "grid_power": round(grid - offset),
+        "grid_power_real": round(grid),
         "pv_power": round(m.get("pv") or 0),
-        "battery_power": round(-(m.get("battery") or 0)),
+        "battery_power": round(-bat),
         "battery_soc": m.get("soc"),
         "load_power": round(m.get("load") or 0),
         "probe_offset": offset,
+        "solar_first": solar_first_headroom is not None,
     }
+    if solar_first_headroom is not None:
+        out["grid_power"] = round(max(grid, 0) + max(solar_first_headroom, 0))
+        out["battery_power"] = round(max(-bat, 0))  # report discharge only, never charging
+        out["probe_offset"] = 0
+    return out
 
 
 class BatteryMode:
@@ -104,6 +117,7 @@ class BatteryMode:
     def __init__(self, mgr: Any) -> None:
         self.mgr = mgr
         self.cfg = EvccConfig()
+        self.suspended = False  # Storm Mode is keeping the battery charge to itself
         try:
             self.mode = int(json.loads(MODE_FILE.read_text()).get("mode", 1))
         except Exception:  # noqa: BLE001
@@ -127,12 +141,29 @@ class BatteryMode:
                 soc = (d.snapshot.get("props") or {}).get("battery_soc") or 0
                 await self.mgr.override("evcc", d, 105, max(5, min(100, math.ceil(soc))), "max")
         elif mode == 3:
-            for d in invs:
-                await self.mgr.boost_start(d, self.cfg.charge_power_kw, self.cfg.charge_soc, 0, owner="evcc")
+            if self.suspended:
+                _LOGGER.info("evcc 'charge' noted but not started: Storm Mode is keeping solar for the battery")
+            else:
+                for d in invs:
+                    await self.mgr.boost_start(d, self.cfg.charge_power_kw, self.cfg.charge_soc, 0, owner="evcc")
         self.mode = mode
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         MODE_FILE.write_text(json.dumps({"mode": mode}))
         _LOGGER.info("evcc battery mode -> %s", {1: "normal", 2: "hold", 3: "charge"}[mode])
+
+    async def suspend(self, on: bool) -> None:
+        """Pause (or resume) an evcc grid charge while Storm Mode keeps solar for the battery."""
+        if on == self.suspended:
+            return
+        self.suspended = on
+        if self.mode != 3:
+            return
+        for d in [d for d in self.mgr.inverters() if d.obj is not None]:
+            if on:
+                await self.mgr.boost_stop(d, "evcc")
+            else:
+                await self.mgr.boost_start(d, self.cfg.charge_power_kw, self.cfg.charge_soc, 0, owner="evcc")
+        _LOGGER.info("evcc 'charge' %s by Storm Mode", "paused" if on else "resumed")
 
 
 def evcc_yaml(prefix: str, http_base: str, token: str, battery_kwh: float | None) -> dict[str, str]:

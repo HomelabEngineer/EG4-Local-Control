@@ -352,8 +352,9 @@ const PAGES = {};
 // ------------------------------------------------------------------ CONTROLS (system-wide)
 PAGES.controls = (el) => {
   const load = async () => {
-    el.innerHTML = `<h1>System controls</h1>${chargePanelHtml("*")}${gbs().length ? `<div class="card" style="margin-top:14px" data-gen><h2>GridBOSS generator</h2><div class="muted small">Reading…</div></div>` : ""}<div class="card" style="margin-top:14px"><h2>All inverters</h2><div data-tbl class="muted">Reading settings from every inverter…</div></div><div class="card" style="margin-top:14px" data-rst></div>`;
+    el.innerHTML = `<h1>System controls</h1>${chargePanelHtml("*")}${gbs().length ? `<div class="card" style="margin-top:14px" data-gen><h2>GridBOSS generator</h2><div class="muted small">Reading…</div></div>` : ""}<div class="card" style="margin-top:14px"><h2>All inverters</h2><div data-tbl class="muted">Reading settings from every inverter…</div></div><div class="card" style="margin-top:14px" data-lims></div><div class="card" style="margin-top:14px" data-rst></div>`;
     if (gbs().length) loadGenerator($("[data-gen]", el));
+    chargeLimitsCard($("[data-lims]", el));
     restartCard($("[data-rst]", el));
     $("[data-boost-status]", el).innerHTML = boostStatus("*");
     const cols = [];
@@ -1000,3 +1001,36 @@ async function boot() {
   if (!window._polling) { window._polling = setInterval(refreshState, 3000); }
 }
 window.addEventListener("load", () => boot());
+
+
+// Why is the battery charging at this rate? Every limit the inverters and batteries report,
+// plus anything the app itself is holding (boosts, register overrides).
+async function chargeLimitsCard(box) {
+  box.innerHTML = `<h2>Charging limits</h2><div class="muted small">Reading…</div>`;
+  let r;
+  try { r = await api("/api/charge-limits"); } catch (e) { box.innerHTML = `<h2>Charging limits</h2><div class="muted small">${esc(e.message)}</div>`; return; }
+  const kw = (w) => (w == null ? "–" : (w / 1000).toFixed(1) + " kW");
+  const inv = r.inverters.map((d) => `
+    <div style="margin-top:10px"><b>${esc(d.name)}</b> <span class="muted small">charging ${kw(d.charging_w)} · ${d.soc ?? "–"}% · ${d.voltage?.toFixed?.(1) ?? "–"} V${d.temp != null ? ` · battery ${d.temp}°C` : ""}${d.cell_temp_lo != null ? ` · cells ${d.cell_temp_lo}${d.cell_temp_hi != null ? `–${d.cell_temp_hi}` : ""}°C` : ""}${d.battery_count ? ` · ${d.battery_count} packs reporting` : ""}${d.max_ah ? ` · ${d.max_ah} Ah` : ""}</span>
+    <table class="tbl small" style="margin-top:4px">${d.limits.map((l) => `<tr${l.what === d.binding ? ' style="color:var(--warn,#f5b301);font-weight:600"' : ""}>
+      <td>${esc(l.what)}${l.what === d.binding ? " ← matches now" : ""}</td>
+      <td style="text-align:right">${l.amps != null ? l.amps + " A" : ""}${l.percent != null ? l.percent + "%" : ""}</td>
+      <td style="text-align:right">${l.watts != null ? kw(l.watts) : ""}${l.ac_charge_on === false ? ' <span class="muted">(AC charge off)</span>' : ""}</td>
+      <td class="muted">${esc(l.note || "")}</td></tr>`).join("")}</table>
+    ${d.packs.length ? `<div class="muted small">Per pack: ${d.packs.map((x) => `${x.limit_a ?? "?"} A${x.temp_min != null ? ` @ ${x.temp_min}°C` : ""}`).join(" · ")}</div>` : ""}
+    ${d.hints.map((h) => `<div class="small">• ${esc(h)}</div>`).join("")}
+    ${d.error ? `<div class="small" style="color:var(--danger)">${esc(d.error)}</div>` : ""}</div>`).join("");
+  const holds = r.holds.length
+    ? `<table class="tbl small">${r.holds.map((h) => `<tr><td>${esc(h.device)}</td><td>${esc(h.what)}</td><td class="muted">held by ${esc(h.owners.join(", "))}</td></tr>`).join("")}</table>
+       <button class="btn danger" data-relall style="margin-top:8px">Release everything the app is holding</button>
+       <span class="muted small">Restores the saved settings. Turn Storm Mode off first, or it will take them again later.</span>`
+    : `<div class="muted small">Nothing: no charge boost or register override is active.</div>`;
+  box.innerHTML = `<h2>Charging limits</h2><p class="muted small">If the battery charges slower than the solar available, the lowest of these is the reason. With zero export on, the inverters then reduce solar production to match.</p>${inv || '<div class="muted small">No inverters online.</div>'}<h3 style="margin-top:14px">Held by this app</h3>${holds}<div style="margin-top:8px"><button class="btn" data-relim>Refresh</button></div>`;
+  $("[data-relim]", box).onclick = () => chargeLimitsCard(box);
+  const rel = $("[data-relall]", box);
+  if (rel) rel.onclick = async () => {
+    if (!confirm("Restore every setting this app is holding (charge boosts, reserve changes)?")) return;
+    try { const x = await api("/api/holds/release", { method: "POST" }); toast(x.ok ? `Released ${x.released}` : x.errors.join("; ")); } catch (e) { toast(e.message); }
+    chargeLimitsCard(box);
+  };
+}
