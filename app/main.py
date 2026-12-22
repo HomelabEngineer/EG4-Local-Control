@@ -197,10 +197,24 @@ async def _storm_apply(active: bool, sc: StormConfig) -> None:
                 raise RuntimeError("not connected")
             if active:
                 await S.mgr.override("storm", d, 105, int(sc.reserve_soc), "max")
-                if sc.precharge:
-                    await S.mgr.boost_start(d, sc.precharge_power_kw, sc.precharge_soc, 0, owner="storm")
             else:
                 await S.mgr.release("storm", d)
+        except Exception as err:  # noqa: BLE001
+            errors.append(f"{d.cfg.name}: {err}")
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+
+async def _storm_charge(on: bool, sc: StormConfig) -> None:
+    """Storm pre-charge from the grid, started and paused around peak hours by Storm Mode."""
+    errors = []
+    for d in S.mgr.inverters():
+        try:
+            if on:
+                if d.obj is None:
+                    raise RuntimeError("not connected")
+                await S.mgr.boost_start(d, sc.precharge_power_kw, sc.precharge_soc, 0, owner="storm")
+            else:
                 await S.mgr.boost_stop(d, "storm")
         except Exception as err:  # noqa: BLE001
             errors.append(f"{d.cfg.name}: {err}")
@@ -263,8 +277,24 @@ async def _services() -> None:
             if not any(d.status == "online" for d in S.mgr.devs.values()):
                 m["grid_down"] = None  # unknown: don't let rules fire on stale data
             off = S.probe.update(m)
-            S.evcc = evcc_values(m, off)
+            sf = S.storm.solar_first_now(m.get("soc"))
+            headroom = None
+            if sf:  # Storm Mode keeps solar for the battery: evcc sees no spare solar
+                bat_max = _scales().get("battery") or 0
+                # a small steady import is enough for evcc to step solar charging down and stop;
+                # more would only distort evcc's import statistics
+                headroom = min(1000.0, max(0.0, bat_max - max(m.get("battery") or 0, 0)))
+                off = 0
+                S.probe.offset, S.probe.state = 0, "paused"
+                S.probe.reason = "Storm Mode is keeping solar for the battery"
+            S.evcc = evcc_values(m, off, headroom)
             m["evcc_probe_offset"] = off
+            m["storm_solar_first"] = sf
+            if sf != S.bmode.suspended:
+                try:
+                    await S.bmode.suspend(sf)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("Could not change the evcc charge for Storm Mode: %s", err)
             S.metrics = m
         except Exception as err:  # noqa: BLE001
             _LOGGER.debug("metrics: %s", err)
@@ -278,6 +308,7 @@ async def _services() -> None:
                 ("mqtt", lambda: S.mqtt.publish(build_topics(S.mgr, m, S.evcc), {"system": S.mgr.system(), "metrics": m})),
                 ("automations", lambda: S.engine.tick(m)),
                 ("storm", lambda: S.storm.tick(m.get("grid_down"))),
+                ("storm-tou", lambda: S.storm.tou_tick()),
             ]
         elif S.storm.state.get("active"):
             jobs.append(("storm", lambda: S.storm._set(False, "supporter license not active")))  # noqa: SLF001
@@ -322,7 +353,7 @@ async def lifespan(app: FastAPI):
     S.mgr = Manager(_effective(S.cfg), History(DATA_DIR / "history.db", S.cfg.history_days))
     S.notifier = Notifier()
     S.engine = Engine(_rule_action)
-    S.storm = Storm(_storm_apply, lambda t, msg, lvl: S.notifier.send(t, msg, lvl))
+    S.storm = Storm(_storm_apply, lambda t, msg, lvl: S.notifier.send(t, msg, lvl), _storm_charge)
     S.probe = Probe()
     S.forecast = Forecast(DATA_DIR / "history.db")
     S.bmode = BatteryMode(S.mgr)
@@ -356,6 +387,7 @@ ROLE_RULES = [
     ("GET", r"^/api/(automations|evcc)$", "operator"),
     ("POST", r"^/api/devices/[^/]+/(set|action)$", "operator"),
     ("POST", r"^/api/group$", "operator"),
+    ("POST", r"^/api/holds/release$", "operator"),
     ("POST", r"^/api/automations/[^/]+/run$", "operator"),
     ("POST", r"^/api/storm/(manual|check)$", "operator"),
     ("POST", r"^/api/evcc/", "operator"),
@@ -1231,6 +1263,116 @@ async def tiles_put(body: dict = Body(...)):
     return _scales()
 
 
+
+# ---------------------------------------------------------------------- charge limits
+CHARGE_REGS = {21: 1, 64: 4, 101: 1, 120: 1, 227: 1}
+
+
+def _w(a, v):
+    return round(a * v) if a and v else None
+
+
+@app.get("/api/charge-limits")
+async def charge_limits():
+    """Why is the battery charging at this rate? Every limit we can see, per inverter."""
+    out = []
+    for d in S.mgr.inverters():
+        if not d.snapshot:
+            continue
+        b = d.snapshot.get("battery") or {}
+        p = d.snapshot.get("props") or {}
+        v = b.get("voltage") or p.get("battery_voltage") or 51.2
+        charging = b.get("charge_power") if b.get("charge_power") is not None else p.get("battery_charge_power")
+        regs: dict[int, int] = {}
+        err = ""
+        for start, n in CHARGE_REGS.items():
+            try:
+                regs.update(await S.mgr.read_holding(d, start, n))
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+        temps = [x for x in (b.get("min_cell_temperature"), b.get("temperature")) if isinstance(x, (int, float))]
+        lim = []
+        bms_a = b.get("bms_charge_current_limit")
+        if bms_a is not None:
+            lim.append({"what": "Battery BMS charge current limit", "amps": bms_a, "watts": _w(bms_a, v),
+                        "note": "set by the batteries (temperature, state of charge, number of packs)"})
+        if 101 in regs:
+            lim.append({"what": "Inverter charge current (reg 101)", "amps": regs[101], "watts": _w(regs[101], v),
+                        "note": "Settings: Charge current"})
+        if 64 in regs:
+            lim.append({"what": "Charge power % (reg 64)", "percent": regs[64],
+                        "note": "Settings: Charge power percent; below 100 limits charging"})
+        if 66 in regs:
+            lim.append({"what": "AC charge power (reg 66)", "watts": regs[66] * 100,
+                        "note": "only while AC (grid) charge is on", "ac_charge_on": bool(regs.get(21, 0) & 0x80)})
+        if 227 in regs:
+            lim.append({"what": "System charge SOC limit (reg 227)", "percent": regs[227]})
+        # the limit that matches what the battery is doing now
+        binding = None
+        if charging and charging > 500:
+            near = [x for x in lim if x.get("watts") and abs(x["watts"] - charging) <= max(400, 0.1 * charging)
+                    and not (x["what"].startswith("AC") and not x.get("ac_charge_on"))]
+            if near:
+                binding = min(near, key=lambda x: abs(x["watts"] - charging))["what"]
+        hints = []
+        if temps and min(temps) < 15:
+            hints.append(f"The BMS reports {min(temps):.0f}°C. Lithium batteries cut their charge current when cold; "
+                         "if that doesn't match the battery's own app or display, the reading may be off.")
+        soc = b.get("soc") or p.get("battery_soc")
+        if soc is not None and regs.get(227) and soc >= regs[227] - 1:
+            hints.append("The battery is at the system charge SOC limit.")
+        elif soc is not None and soc >= 90:
+            hints.append(f"At {soc}% the BMS tapers charging as the battery fills.")
+        if b.get("allow_charge") is False and not (charging and charging > 200):
+            hints.append("The BMS is currently not allowing charge.")
+        if regs.get(64) is not None and regs[64] < 100:
+            hints.append(f"Charge power percent is {regs[64]}%.")
+        out.append({"id": d.cfg.id, "name": d.cfg.name, "charging_w": charging, "voltage": v, "soc": soc,
+                    "cell_temp_min": min(temps) if temps else None, "battery_count": b.get("battery_count"),
+                    "temp": b.get("temperature"), "cell_temp_lo": b.get("min_cell_temperature"),
+                    "cell_temp_hi": b.get("max_cell_temperature"), "max_ah": b.get("max_capacity"),
+                    "limits": lim, "binding": binding, "hints": hints, "error": err,
+                    "packs": [{"serial": x.get("serial_number"), "limit_a": x.get("charge_current_limit"),
+                               "temp_min": x.get("min_cell_temperature"), "soc": x.get("soc")}
+                              for x in (b.get("batteries") or []) if isinstance(x, dict)]})
+    holds = []
+    for dev_id, bo in S.mgr.boost.items():
+        dv = S.mgr.devs.get(dev_id)
+        holds.append({"device": dv.cfg.name if dv else dev_id, "what": f"AC charge boost {bo.get('power_kw')} kW to {bo.get('soc')}%",
+                      "owners": bo.get("owners", [])})
+    for key, o in S.mgr.overrides.items():
+        dev_id, reg = key.rsplit(":", 1)
+        dv = S.mgr.devs.get(dev_id)
+        holds.append({"device": dv.cfg.name if dv else dev_id, "what": f"reg {reg}: original {o['orig']}",
+                      "owners": [f"{k} ({v})" for k, v in o["owners"].items()] or ["restore pending"]})
+    return {"inverters": out, "holds": holds, "storm": {"active": S.storm.state.get("active"),
+            "charging": S.storm.state.get("charging"), "solar_first": bool((S.metrics or {}).get("storm_solar_first"))}}
+
+
+@app.post("/api/holds/release")
+async def holds_release():
+    """Put back everything the app is holding: boosts and register overrides, for every owner."""
+    _require_pro()
+    done, errs = 0, []
+    for dev_id in list(S.mgr.boost):
+        d = S.mgr.devs.get(dev_id)
+        if d and d.obj:
+            try:
+                await S.mgr.boost_stop(d)
+                done += 1
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{d.cfg.name}: {e}")
+    for key, o in list(S.mgr.overrides.items()):
+        for owner in list(o["owners"]):
+            try:
+                await S.mgr.release(owner)
+                done += 1
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{key}: {e}")
+    await S.mgr.retry_releases()
+    _LOGGER.warning("all app holds released by user (%d, errors: %s)", done, errs)
+    return {"ok": not errs, "released": done, "errors": errs}
+
 @app.get("/api/state")
 async def state():
     return {
@@ -1677,7 +1819,14 @@ async def notify_test(body: dict = Body(...)):
 # ---------------------------------------------------------------------- storm mode
 @app.get("/api/storm")
 async def storm():
-    return {"state": S.storm.state, "config": S.cfg.storm.model_dump(), "events": ALL_EVENTS}
+    from .storm import in_peak
+
+    peak, until = in_peak(S.cfg.storm.peak_periods)
+    plan = S.storm.charge_plan()
+    return {"state": S.storm.state, "config": S.cfg.storm.model_dump(), "events": ALL_EVENTS,
+            "peak_now": peak, "peak_until": until.strftime("%H:%M") if until else None,
+            "charge_plan": {"charge": plan[0], "note": plan[1]},
+            "solar_first_now": S.storm.solar_first_now((S.metrics or {}).get("soc"))}
 
 
 @app.put("/api/storm")
@@ -1685,6 +1834,24 @@ async def put_storm(body: dict = Body(...)):
     cur = S.cfg.storm.model_dump()
     if body.get("zip_code", cur["zip_code"]) != cur["zip_code"] and body.get("lat") == cur["lat"]:
         body["lat"] = body["lon"] = None  # re-geocode a new ZIP
+    if "peak_periods" in body:
+        from .storm import _minutes
+
+        clean = []
+        for p in body["peak_periods"] or []:
+            try:
+                start, end = _minutes(p.get("start", "")), _minutes(p.get("end", ""))
+            except (ValueError, AttributeError):
+                raise HTTPException(400, "Peak hours need a start and end time like 16:00.") from None
+            days = sorted({int(d) for d in p.get("days") or [] if str(d).isdigit() and 0 <= int(d) <= 6})
+            if start == end or not days:
+                raise HTTPException(400, "Each peak period needs at least one day and different start and end times.")
+            clean.append({"days": days, "start": f"{start // 60:02d}:{start % 60:02d}", "end": f"{end // 60:02d}:{end % 60:02d}"})
+        body["peak_periods"] = clean
+    if body.get("solar_first") not in (None, "off", "peak", "always"):
+        raise HTTPException(400, "solar_first must be off, peak or always")
+    if body.get("offpeak_only") and not body.get("peak_periods", cur["peak_periods"]):
+        raise HTTPException(400, "Add your peak hours before turning on off-peak charging.")
     await _save_part(storm=StormConfig.model_validate(cur | body))
     return {"ok": True}
 
