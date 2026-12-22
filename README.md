@@ -2,6 +2,12 @@
 
 ![EG4 Local Control overview: gauge tiles with battery charge rate, live power flow, GridBOSS smart ports and the solar forecast for a 17.2 kW system in Austin, TX](docs/screenshot.png)
 
+![Storm Mode active for a Severe Thunderstorm Watch in Austin, TX, pre-charging off-peak](docs/storm.png)
+
+![MQTT and evcc settings with the excess-solar probe running](docs/evcc-mqtt.png)
+
+
+
 A self-hosted Docker container with a web UI. It replaces the EG4 Monitor portal for
 FlexBOSS / GridBOSS systems (and other EG4 / Luxpower hybrids such as 18kPV, 12kPV, XP),
 and it works over your LAN without Home Assistant.
@@ -170,6 +176,32 @@ While Storm Mode is active:
 It stays on for a hold period after the last alert ends, then restores everything. You can
 also force it on or off, or leave it automatic. If an evcc "hold" also raises the same
 cut-off, the higher value wins.
+
+### Charging slower than expected?
+
+Controls → **Charging limits** shows, for each inverter, every limit that can cap battery
+charging and highlights the one that matches the current rate. With zero export on, the
+inverters reduce solar to whatever the battery and loads can take, so a battery limit looks
+like "solar stuck". Common causes are cold batteries (the BMS cuts charge current), a full
+battery tapering, or the inverter's charge current setting. The card also lists anything this
+app is holding (charge boosts, reserve changes) and can release all of it.
+
+### Peak hours (time-of-use)
+
+Add your utility's peak periods (days plus start and end time, in the server's local time;
+overnight periods like 22:00–06:00 work).
+
+* **Only charge from the grid outside peak hours**: the reserve is still raised right away,
+  but the grid pre-charge pauses while a peak period is on and resumes when it ends. If the
+  storm is due within the hours you set (default 2), it charges during peak anyway; set 0
+  to never charge during peak.
+* **Keep solar for the battery** (*During peak hours* or *Whenever Storm Mode is on*): the
+  battery fills from solar before the car. evcc is sent no export and no battery charging,
+  and while the battery can take more it sees a small grid import (up to 1 kW), so it steps
+  solar charging down and stops, whatever its own battery settings are. The "try out" probe
+  is paused, and an evcc "charge from grid" request waits too. This ends when the battery
+  reaches the pre-charge target, and evcc then gets the excess again. evcc's own grid-import
+  statistics include that small reported import during these times.
 
 ## History import from Solar Assistant
 
