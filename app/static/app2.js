@@ -257,6 +257,7 @@ function logTab(el) {
 }
 
 // ================================================================== STORM MODE
+const capFirst = (t) => (t ? t[0].toUpperCase() + t.slice(1) : "");
 PAGES.storm = (el) => {
   let data;
   const load = async () => { data = await api("/api/storm"); draw(); };
@@ -268,7 +269,10 @@ PAGES.storm = (el) => {
         <div class="card"><div class="row between"><h2>Status</h2><span class="pill ${st.active ? "warn" : "ok"}">${st.active ? "ACTIVE" : "inactive"}</span></div>
           <div class="kv small"><div>Mode</div><div>${mode === "auto" ? "Automatic" : mode === "on" ? "Forced ON" : "Forced OFF"}</div><div>Reason</div><div>${esc(st.reason || "–")}</div>
           <div>Location</div><div>${esc(st.place || c.zip_code || "–")} ${c.lat != null ? `<span class="muted">(${c.lat}, ${c.lon})</span>` : ""}</div><div>Last weather check</div><div>${fmtTime(st.last_check)}</div>
-          ${st.active_since ? `<div>Active since</div><div>${fmtTime(st.active_since)}</div>` : ""}${st.clear_after ? `<div>Ends after</div><div>${fmtTime(st.clear_after)}</div>` : ""}</div>
+          ${st.active_since ? `<div>Active since</div><div>${fmtTime(st.active_since)}</div>` : ""}${st.clear_after ? `<div>Ends after</div><div>${fmtTime(st.clear_after)}</div>` : ""}
+          ${c.precharge ? `<div>Grid pre-charge</div><div>${st.active ? `${esc(capFirst(st.charge_note || data.charge_plan.note))}` : `<span class="muted">when active: ${esc(data.charge_plan.note)}</span>`}</div>` : ""}
+          <div>Peak hours</div><div>${(c.peak_periods || []).length ? (data.peak_now ? `<b>now</b>, until ${esc(data.peak_until)}` : "not now") : '<span class="muted">none set</span>'}</div>
+          ${c.solar_first !== "off" ? `<div>Solar for the battery</div><div>${data.solar_first_now ? "<b>on</b>: evcc is sent no spare solar" : `<span class="muted">${st.active ? "not now" : "when active"}${c.solar_first === "peak" ? " (peak hours only)" : ""}</span>`}</div>` : ""}</div>
           ${st.error ? `<div class="banner bad small" style="margin-top:10px">${esc(st.error)}</div>` : ""}
           <div class="row" style="margin-top:12px"><button data-m="auto" ${mode === "auto" ? "disabled" : ""}>Automatic</button><button class="danger" data-m="on">Force ON</button><button data-m="off">Force OFF</button><button data-check>Check weather now</button></div>
           <h3>Active NWS alerts for your location</h3>${(st.alerts || []).length ? `<table>${st.alerts.map((a) => `<tr><td><b>${esc(a.event)}</b> <span class="chip ${c.events.includes(a.event) ? "on" : ""}">${c.events.includes(a.event) ? "triggers" : "ignored"}</span><div class="muted small">${esc(a.headline || "")}</div></td><td class="small muted">${esc((a.onset || "").slice(0, 16).replace("T", " "))} → ${esc((a.ends || "").slice(0, 16).replace("T", " "))}</td></tr>`).join("")}</table>` : `<p class="muted small">None.</p>`}
@@ -282,17 +286,43 @@ PAGES.storm = (el) => {
           <h3>While active</h3><div class="form">${fInput("reserve_soc", "Keep battery reserve (on-grid cut-off SOC %)", c.reserve_soc, "number", 'min="10" max="100"')}
           ${fCheck("precharge", "Charge batteries from the grid before the storm", c.precharge)}${fInput("precharge_power_kw", "Pre-charge power per inverter (kW)", c.precharge_power_kw, "number", 'step="0.5"')}${fInput("precharge_soc", "Pre-charge target SOC %", c.precharge_soc, "number")}
           ${fCheck("notify", "Send alerts when storm mode starts / ends", c.notify)}</div>
+          <h3>Peak hours (time-of-use)</h3>
+          <div class="form">${fCheck("offpeak_only", "Only charge from the grid outside peak hours", c.offpeak_only)}
+          ${fInput("peak_urgent_hours", "…but charge during peak if the storm is due within (hours, 0 = never)", c.peak_urgent_hours, "number", 'step="0.5" min="0"')}
+          ${fSelect("solar_first", "Keep solar for the battery (evcc gets no spare solar)", c.solar_first, [["off", "Off"], ["peak", "During peak hours"], ["always", "Whenever Storm Mode is on"]])}</div>
+          <div data-peaks style="margin-top:8px"></div>
+          <div class="row" style="margin-top:6px"><button data-addpeak>+ Add peak period</button><span class="small muted">Your utility's peak hours, in this server's local time.</span></div>
           <h3>Storm types that trigger</h3><div class="bits">${data.events.map((e) => `<label class="small"><input type="checkbox" data-ev="${esc(e)}" ${c.events.includes(e) ? "checked" : ""}> ${esc(e)}</label>`).join("")}</div>
           <div class="row" style="margin-top:14px"><button class="primary" data-save>Save</button></div></div>
-          <p class="muted small">Weather comes from the US National Weather Service (api.weather.gov, no key needed). While active, the on-grid discharge cut-off (reg 105) is raised on every inverter and, if enabled, an AC charge boost runs; both are restored when Storm Mode ends. If an evcc "hold" also raises reg 105, the higher value wins.</p></div>
+          <p class="muted small">Weather comes from the US National Weather Service (api.weather.gov, no key needed). While active, the on-grid discharge cut-off (reg 105) is raised on every inverter and, if enabled, an AC charge boost runs; both are restored when Storm Mode ends. If an evcc "hold" also raises reg 105, the higher value wins.</p>
+          <p class="muted small"><b>Peak hours:</b> with off-peak charging on, the reserve is still raised right away, but the grid charge pauses during peak hours and resumes when they end (checked every 30 s). If the storm is due sooner than the hours you set, it charges anyway. <b>Keep solar for the battery</b> makes the battery fill from solar before the car: evcc is sent no export or battery charging, and while the battery can take more it's shown a small grid import (up to 1 kW), so it steps solar charging down and stops, and won't start it. evcc's own import statistics include that small amount during these times. An evcc "charge from grid" request is paused too. This ends once the battery reaches the pre-charge target.</p></div>
       </div>`;
     $$("[data-m]", el).forEach((b) => (b.onclick = async () => {
       if (b.dataset.m === "on" && !(await confirmBox("Force Storm Mode on?", `Raises the discharge cut-off to ${c.reserve_soc}%${c.precharge ? ` and charges from the grid to ${c.precharge_soc}%` : ""} on all inverters until you switch back.`, "Force ON", true))) return;
       data.state = (await run(() => post("/api/storm/manual", { mode: b.dataset.m }), "Storm mode: " + b.dataset.m)).state; draw();
     }));
     $("[data-check]", el).onclick = async () => { data.state = (await run(() => post("/api/storm/check"), "Weather checked")).state; draw(); };
+    const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let peaks = (c.peak_periods || []).map((p) => ({ ...p, days: [...p.days] }));
+    const drawPeaks = () => {
+      $("[data-peaks]", el).innerHTML = peaks.length ? peaks.map((p, i) => `<div class="row peak-row" style="gap:8px;flex-wrap:wrap;margin-bottom:8px">
+          <span class="daypick">${DAYS.map((d, j) => `<label class="chip ${p.days.includes(j) ? "on" : ""}"><input type="checkbox" hidden data-pd="${i}" data-day="${j}" ${p.days.includes(j) ? "checked" : ""}>${d}</label>`).join("")}</span>
+          <input type="time" data-ps="${i}" value="${esc(p.start)}" style="width:auto"> to <input type="time" data-pe="${i}" value="${esc(p.end)}" style="width:auto">
+          <button class="danger" data-prm="${i}" title="Remove">✕</button></div>`).join("") : '<p class="small muted">No peak periods. Add one to use off-peak charging.</p>';
+      $$("[data-pd]", el).forEach((x) => (x.onchange = () => {
+        const p = peaks[x.dataset.pd], d = Number(x.dataset.day);
+        p.days = x.checked ? [...new Set([...p.days, d])].sort() : p.days.filter((y) => y !== d);
+        x.parentElement.classList.toggle("on", x.checked);
+      }));
+      $$("[data-ps]", el).forEach((x) => (x.onchange = () => (peaks[x.dataset.ps].start = x.value)));
+      $$("[data-pe]", el).forEach((x) => (x.onchange = () => (peaks[x.dataset.pe].end = x.value)));
+      $$("[data-prm]", el).forEach((x) => (x.onclick = () => { peaks.splice(Number(x.dataset.prm), 1); drawPeaks(); }));
+    };
+    drawPeaks();
+    $("[data-addpeak]", el).onclick = () => { peaks.push({ days: [0, 1, 2, 3, 4], start: "16:00", end: "21:00" }); drawPeaks(); };
     $("[data-save]", el).onclick = async () => {
       const v = formVals($("[data-f]", el));
+      v.peak_periods = peaks;
       v.events = $$("[data-ev]", el).filter((x) => x.checked).map((x) => x.dataset.ev);
       await run(() => api("/api/storm", { method: "PUT", body: v }), "Storm settings saved");
       load();
