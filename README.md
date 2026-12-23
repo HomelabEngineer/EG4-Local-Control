@@ -7,7 +7,6 @@
 ![MQTT and evcc settings with the excess-solar probe running](docs/evcc-mqtt.png)
 
 
-
 A self-hosted Docker container with a web UI. It replaces the EG4 Monitor portal for
 FlexBOSS / GridBOSS systems (and other EG4 / Luxpower hybrids such as 18kPV, 12kPV, XP),
 and it works over your LAN without Home Assistant.
@@ -636,3 +635,4 @@ same number in all four places. The tests fail if any of them disagree:
 4. `unraid-template.xml` (and the CA repo's copy): a new `### x.y.z` entry at the top of `<Changes>`
 
 Then tag the commit `vx.y.z` and push the image.
+
