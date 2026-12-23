@@ -47,13 +47,14 @@ function tsChart(canvas, o) {
       const pts = s.pts.filter(([x, y]) => y != null && x >= o.xmin && x <= o.xmax);
       if (!pts.length) return;
       const yf = s.right ? YR : Y;
+      const split = s.neg && !s.right ? zeroSplit(c, s.color, s.neg, Y(0), pad.t, h - pad.b) : s.color;
       if (s.fill) {
         c.beginPath(); c.moveTo(X(pts[0][0]), yf(0));
         pts.forEach(([x, y]) => c.lineTo(X(x), yf(y)));
         c.lineTo(X(pts[pts.length - 1][0]), yf(0)); c.closePath();
-        c.globalAlpha = 0.22; c.fillStyle = s.color; c.fill(); c.globalAlpha = 1;
+        c.globalAlpha = 0.22; c.fillStyle = split; c.fill(); c.globalAlpha = 1;
       }
-      c.beginPath(); c.strokeStyle = s.color; c.lineWidth = s.width || 1.5; c.setLineDash(s.dash ? [6, 5] : []);
+      c.beginPath(); c.strokeStyle = split; c.lineWidth = s.width || 1.5; c.setLineDash(s.dash ? [6, 5] : []);
       pts.forEach(([x, y], i) => (i ? c.lineTo(X(x), yf(y)) : c.moveTo(X(x), yf(y))));
       c.stroke(); c.setLineDash([]);
     });
@@ -67,7 +68,7 @@ function tsChart(canvas, o) {
       o.series.forEach((s) => {
         let best = null;
         for (const p of s.pts) if (p[1] != null && (best == null || Math.abs(p[0] - tx) < Math.abs(best[0] - tx))) best = p;
-        if (best && Math.abs(best[0] - tx) < (o.xmax - o.xmin) / 40) lines.push([s.color, `${s.name}: ${s.right ? (o.rightFmt || ((x) => N(x) + "%"))(best[1]) : (o.fmt || N)(best[1])}`]);
+        if (best && Math.abs(best[0] - tx) < (o.xmax - o.xmin) / 40) lines.push([s.neg && best[1] < 0 ? s.neg : s.color, `${s.name}: ${s.right ? (o.rightFmt || ((x) => N(x) + "%"))(best[1]) : (o.fmt || N)(best[1])}`]);
       });
       const bw = 170, bh = 16 * lines.length + 8;
       const bx = Math.min(hoverX + 10, w - bw - 4), by = pad.t + 4;
@@ -121,13 +122,13 @@ async function renderWidget(box, wdg) {
   const col = (i) => r.map((x) => [x[0], x[i]]);
   const defs = {
     power: [{ name: "Load", pts: col(4), color: CSSV("--load"), fill: true }, { name: "Grid", pts: col(3), color: CSSV("--grid"), fill: true }, { name: "Solar PV", pts: col(1), color: CSSV("--pv"), fill: true }],
-    battery: [{ name: "Battery (+charge)", pts: col(2), color: CSSV("--bat"), fill: true }],
+    battery: [{ name: "Battery (+charge / −discharge)", pts: col(2), color: CSSV("--bat"), neg: CSSV("--bat-dis"), fill: true }],
     soc: [{ name: "SOC", pts: col(5), color: CSSV("--soc"), fill: true, right: true, width: 2 }],
     pv: [{ name: "Solar PV", pts: col(1), color: CSSV("--pv"), fill: true }],
     grid: [{ name: "Grid (+import)", pts: col(3), color: CSSV("--grid"), fill: true }],
     load: [{ name: "Load", pts: col(4), color: CSSV("--load"), fill: true }],
   }[wdg.type] || [];
-  body.innerHTML = `<div class="legend">${defs.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div><canvas class="chart" style="height:${wdg.type === "soc" ? 180 : 230}px"></canvas>`;
+  body.innerHTML = `<div class="legend">${defs.map((s) => `<span><i${s.neg ? ' class="sw-bat"' : ""} style="background:${s.color}"></i>${esc(s.name)}</span>`).join("")}</div><canvas class="chart" style="height:${wdg.type === "soc" ? 180 : 230}px"></canvas>`;
   if (!r.length) { body.innerHTML = `<div class="empty">No history yet.</div>`; return; }
   tsChart($("canvas", body), { xmin: now - hours * 3600, xmax: now, series: defs, fmt: kW, rightMax: 100, now: null });
 }

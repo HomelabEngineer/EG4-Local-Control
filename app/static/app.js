@@ -695,6 +695,14 @@ PAGES.gridboss = (el) => {
 };
 
 // ------------------------------------------------------------------ CHARTS
+// stroke/fill style: pos colour above the zero line, neg colour below it
+function zeroSplit(c, pos, neg, yZero, yTop, yBottom) {
+  if (!neg || yBottom <= yTop) return pos;
+  const f = Math.max(0, Math.min(1, (yZero - yTop) / (yBottom - yTop)));
+  const g = c.createLinearGradient(0, yTop, 0, yBottom);
+  g.addColorStop(0, pos); g.addColorStop(f, pos); g.addColorStop(f, neg); g.addColorStop(1, neg);
+  return g;
+}
 function lineChart(canvas, xs, series, opts = {}) {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth, h = canvas.clientHeight;
@@ -725,7 +733,8 @@ function lineChart(canvas, xs, series, opts = {}) {
     c.fillText(lbl, X(i) - 16, h - 8);
   }
   series.forEach((s) => {
-    c.strokeStyle = s.color; c.lineWidth = s.width || 1.6; c.beginPath();
+    c.strokeStyle = s.neg && !s.right ? zeroSplit(c, s.color, s.neg, Y(0), pad.t, h - pad.b) : s.color;
+    c.lineWidth = s.width || 1.6; c.beginPath();
     let started = false;
     s.values.forEach((v, i) => { if (v == null) return; const y = s.right ? YR(v) : Y(v); if (!started) { c.moveTo(X(i), y); started = true; } else c.lineTo(X(i), y); });
     c.stroke();
@@ -748,7 +757,7 @@ function barChart(canvas, labels, series) {
 }
 PAGES.charts = (el) => {
   el.innerHTML = `<div class="row between"><h1>Charts</h1><select data-range><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="72">3 days</option><option value="168">7 days</option><option value="720">30 days</option></select></div>
-    <div class="card"><div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i style="background:var(--bat)"></i>Battery (+charge)</span><span><i style="background:var(--grid)"></i>Grid (+import)</span><span><i style="background:var(--load)"></i>Load</span><span><i style="background:var(--soc)"></i>SOC % (right)</span></div><canvas class="chart" data-c1></canvas></div>
+    <div class="card"><div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i class="sw-bat"></i>Battery (+charge / −discharge)</span><span><i style="background:var(--grid)"></i>Grid (+import)</span><span><i style="background:var(--load)"></i>Load</span><span><i style="background:var(--soc)"></i>SOC % (right)</span></div><canvas class="chart" data-c1></canvas></div>
     <div class="card" style="margin-top:14px"><h2>Daily energy (kWh)</h2><div class="legend"><span><i style="background:var(--pv)"></i>Solar PV</span><span><i style="background:var(--grid)"></i>Import</span><span><i style="background:#2d6fb3"></i>Export</span><span><i style="background:var(--load)"></i>Usage</span></div><canvas class="chart" data-c2></canvas></div>
     <p class="muted small">History is recorded by this container every poll and kept for the number of days set in Setup. It starts when the container starts — no cloud backfill.</p>`;
   const draw = async () => {
@@ -759,7 +768,7 @@ PAGES.charts = (el) => {
     const c1 = $("[data-c1]", el);
     if (!r.length) { if (c1) c1.replaceWith(Object.assign(document.createElement("div"), { className: "empty", textContent: "No history yet — give it a few minutes, then reload this page." })); }
     else if (c1) lineChart($("[data-c1]", el), r.map((x) => x[0]), [
-      { values: r.map((x) => x[1]), color: css("--pv") }, { values: r.map((x) => x[2]), color: css("--bat") },
+      { values: r.map((x) => x[1]), color: css("--pv") }, { values: r.map((x) => x[2]), color: css("--bat"), neg: css("--bat-dis") },
       { values: r.map((x) => x[3]), color: css("--grid") }, { values: r.map((x) => x[4]), color: css("--load") },
       { values: r.map((x) => x[5]), color: CSSV("--soc"), right: true, width: 1 },
     ], { fmt: (v) => W(v), right: true, long: hours > 24 });

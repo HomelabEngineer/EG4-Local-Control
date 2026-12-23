@@ -48,8 +48,8 @@ function tileHtml(type, sys) {
     case "tile_battery": {
       const label = bat > 20 ? "Charging" : bat < -20 ? "Discharging" : "Battery";
       return gauge
-        ? g(label, gaugeSvg(bat, sc.battery, "var(--bat)", W(Math.abs(bat)), `of ${scaleKW(sc.battery || 0)}`), `↑ ${N(t.charging)} / ↓ ${N(t.discharging)} kWh`)
-        : text("Battery", W(bat), "c-bat", `<div class="sub">↑ ${N(t.charging)} / ↓ ${N(t.discharging)} kWh</div>`);
+        ? g(label, gaugeSvg(bat, sc.battery, bat < -20 ? "var(--bat-dis)" : "var(--bat)", W(Math.abs(bat)), `of ${scaleKW(sc.battery || 0)}`), `↑ ${N(t.charging)} / ↓ ${N(t.discharging)} kWh`)
+        : text("Battery", W(bat), bat < -20 ? "c-bat-dis" : "c-bat", `<div class="sub">↑ ${N(t.charging)} / ↓ ${N(t.discharging)} kWh</div>`);
     }
     case "tile_grid": {
       const label = grid > 20 ? "Grid import" : grid < -20 ? "Grid export" : "Grid";
