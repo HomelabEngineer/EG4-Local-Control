@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.3 — 2026-12-22
+
+### Changed
+- Battery shows red while discharging: the battery power gauge arc and text tile turn red
+  below −20 W, and battery power charts draw the part below zero (discharge) in red, with
+  green kept for charging. The legend swatch shows both colours.
+
 ## 1.5.2 — 2026-12-22
 
 ### Fixed
