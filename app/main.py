@@ -205,6 +205,19 @@ async def _storm_apply(active: bool, sc: StormConfig) -> None:
         raise RuntimeError("; ".join(errors))
 
 
+async def _storm_ensure() -> None:
+    """While Storm Mode is on, every connected inverter must carry its reserve hold, e.g. after
+    one came back online or the holds were released by hand."""
+    if not S.storm.state.get("active"):
+        return
+    sc = S.storm.cfg
+    for d in S.mgr.inverters():
+        o = S.mgr.overrides.get(f"{d.cfg.id}:105")
+        if d.obj is not None and (o is None or o["owners"].get("storm") != int(sc.reserve_soc)):
+            await S.mgr.override("storm", d, 105, int(sc.reserve_soc), "max")
+            _LOGGER.warning("%s: Storm Mode reserve %d%% re-applied", d.cfg.name, sc.reserve_soc)
+
+
 async def _storm_charge(on: bool, sc: StormConfig) -> None:
     """Storm pre-charge from the grid, started and paused around peak hours by Storm Mode."""
     errors = []
@@ -331,6 +344,12 @@ async def _services() -> None:
                 await S.mgr.retry_releases()
             except Exception:  # noqa: BLE001
                 pass
+            if _pro():
+                try:
+                    await _storm_ensure()
+                    await S.mgr.enforce_overrides()
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("hold check failed: %s", err)
 
 
 @asynccontextmanager
@@ -1539,8 +1558,9 @@ async def write_register(dev_id: str, body: dict = Body(...)):
     if not body.get("confirm"):
         raise HTTPException(400, "raw writes need confirm=true")
     d = _dev(dev_id)
-    rb = await _guard(S.mgr.write_raw(d, {int(body["addr"]): int(body["value"])}))
-    return {"ok": True, "readback": rb}
+    res = await _guard(S.mgr.user_write(d, int(body["addr"]), int(body["value"])))
+    return {"ok": True, "readback": {res["addr"]: res["readback"]}, "held_by": res.get("held_by"),
+            "applied": res.get("applied")}
 
 
 @app.get("/api/devices/{dev_id}/backup")

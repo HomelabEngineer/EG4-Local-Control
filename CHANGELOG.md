@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.4 — 2026-12-23
+
+### Fixed
+- Storm Mode's battery reserve could be undone by an automation or a Settings change to the
+  same setting (e.g. a daily "on-grid cut-off 10%" rule), and Storm Mode stayed "active"
+  while the battery discharged below the reserve.
+  - A change from an automation, Settings or a raw register write to a setting the app is
+    holding is now remembered as the value to restore later; the hold stays in effect until it
+    ends (for the reserve, the higher value always wins).
+  - Every minute the app re-checks held settings and puts them back if something outside the
+    app (EG4 app or cloud, another tool) changed them, and re-applies Storm Mode's reserve to any
+    inverter that is missing it.
+  - Settings shows a note when a change is being held.
+
 ## 1.5.3 — 2026-12-22
 
 ### Changed

@@ -473,13 +473,57 @@ class Manager:
             if (d is not None and int(d.scale) == 1 and addr not in im.SCALE_OVERRIDES and d.unit in ("A", "%", "min", "s")):
                 if d.min_value is not None and raw < d.min_value or d.max_value is not None and raw > d.max_value:
                     raise ValueError(f"value must be between {d.min_value} and {d.max_value}")
-        rb = await self.write_raw(dev, {addr: raw})
-        return {"addr": addr, "raw": raw, "readback": rb.get(addr)}
+        return await self.user_write(dev, addr, raw)
 
     async def set_time(self, dev: Dev, addr: int, value: str) -> dict:
-        raw = im.time_to_raw(value)
-        rb = await self.write_raw(dev, {addr: raw})
-        return {"addr": addr, "raw": raw, "readback": rb.get(addr)}
+        return await self.user_write(dev, addr, im.time_to_raw(value))
+
+    async def user_write(self, dev: Dev, addr: int, raw: int) -> dict:
+        """A setting change from a person or an automation. If the app is holding this register
+        (Storm Mode reserve, evcc hold), the new value becomes the one restored when the hold
+        ends, and the hold keeps winning until then (for "max" holds, the higher value wins)."""
+        o = self.overrides.get(f"{dev.cfg.id}:{addr}")
+        if not o or not o["owners"]:
+            rb = await self.write_raw(dev, {addr: raw})
+            return {"addr": addr, "raw": raw, "readback": rb.get(addr)}
+        o["orig"] = int(raw)
+        self._save_boost()
+        held = max(o["owners"].values()) if o["policy"] == "max" else list(o["owners"].values())[-1]
+        eff = max(held, int(raw)) if o["policy"] == "max" else held
+        rb = await self.write_raw(dev, {addr: eff})
+        owners = ", ".join(o["owners"])
+        if eff != raw:
+            _LOGGER.warning("%s: register %d set to %d, but %s is holding it at %d; %d applies when that ends",
+                            dev.cfg.name, addr, raw, owners, eff, raw)
+        return {"addr": addr, "raw": raw, "readback": rb.get(addr), "held_by": list(o["owners"]),
+                "applied": eff, "after_hold": raw}
+
+    async def enforce_overrides(self) -> list[str]:
+        """Re-assert held registers that something outside the app changed (EG4 app or cloud,
+        another tool, the inverter itself). The outside value becomes the one restored later."""
+        fixed = []
+        for key, o in list(self.overrides.items()):
+            if not o["owners"]:
+                continue
+            dev_id, reg = key.rsplit(":", 1)
+            d, reg = self.devs.get(dev_id), int(reg)
+            if d is None or d.obj is None:
+                continue
+            eff = max(o["owners"].values()) if o["policy"] == "max" else list(o["owners"].values())[-1]
+            try:
+                cur = (await self.read_holding(d, reg, 1))[reg]
+                if cur == eff:
+                    continue
+                o["orig"] = cur
+                self._save_boost()
+                await self.write_raw(d, {reg: eff})
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("%s: could not re-check held register %d: %s", d.cfg.name, reg, err)
+                continue
+            msg = f"{d.cfg.name}: register {reg} was changed to {cur} outside this app; set back to {eff} for {', '.join(o['owners'])}"
+            _LOGGER.warning(msg)
+            fixed.append(msg)
+        return fixed
 
     # ------------------------------------------------------------------ GridBOSS settings
     async def gridboss_settings(self, dev: Dev) -> dict:
