@@ -142,16 +142,24 @@ document.addEventListener("click", async (ev) => {
   }
 });
 
+// a held register (Storm Mode reserve, evcc hold) keeps the held value until the hold ends
+function heldNote(res) {
+  const x = res?.result || res;
+  if (!x?.held_by?.length || x.applied === x.raw) return;
+  setTimeout(() => toast(`Saved, but ${x.held_by.join(" and ")} is holding this at ${x.applied}. Your value (${x.after_hold}) applies when that ends.`), 1200);
+}
 async function setOn(ids, body) {
   if (ids.length === 1) {
     const r = await run(() => post(`/api/devices/${ids[0]}/set`, body));
     delete settingsCache[ids[0]];
+    heldNote(r);
     return r;
   }
   const r = await run(() => post("/api/group", { op: "set", ids, ...body }));
   ids.forEach((i) => delete settingsCache[i]);
   const bad = Object.entries(r.results).filter(([, x]) => !x.ok);
   if (bad.length) { toast(bad.map(([i, x]) => `${dev(i)?.name || i}: ${x.error}`).join("; "), true); throw new Error("partial failure"); }
+  Object.values(r.results).forEach((x) => heldNote(x));
   return r;
 }
 
